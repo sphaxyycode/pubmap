@@ -1,0 +1,43 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Street 1"
+   },
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      1.9995,
+      46.0045
+     ],
+     [
+      2.0195,
+      46.0045
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Street 2"
+   },
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      1.9995,
+      46.0095
+     ],
+     [
+      2.0195,
+      46.0095
+     ]
+    ]
+   }
+  }
+ ]
+}

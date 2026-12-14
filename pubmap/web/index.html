@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="{{LANG}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{{TITLE}}</title>
+  <meta name="description" content="{{DESCRIPTION}}">
+  <meta name="generator" content="{{GENERATOR}}">
+  {{OG}}
+  <link rel="icon" href="favicon.png" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="lib/maplibre-gl.css">
+  <link rel="stylesheet" href="pubmap.css">
+</head>
+<body>
+  <div id="pm-app">
+    <aside id="pm-panneau" aria-label="{{t:Récit de la carte}}">
+      <button id="pm-poignee" type="button" aria-label="{{t:Ouvrir ou fermer le panneau}}"><span></span></button>
+      <div id="pm-contenu">
+        <header id="pm-entete">
+          <p id="pm-surtitre"></p>
+          <h1 id="pm-titre"></h1>
+        </header>
+        <div id="pm-intro" class="pm-texte"></div>
+        <div id="pm-chiffres"></div>
+        <nav id="pm-onglets" aria-label="{{t:Chapitres}}"></nav>
+        <div id="pm-recit"></div>
+        <section id="pm-legende" aria-label="{{t:Légende}}"></section>
+        <section id="pm-calques" aria-label="{{t:Couches}}"></section>
+        <details id="pm-credits"><summary>{{t:Sources et méthode}}</summary><div class="pm-texte"></div></details>
+        <footer id="pm-pied"></footer>
+      </div>
+    </aside>
+    <main id="pm-carte" aria-label="{{t:Carte}}"></main>
+  </div>
+  <noscript>{{t:Cette carte nécessite JavaScript.}}</noscript>
+  <script type="module" src="pubmap.js"></script>
+</body>
+</html>

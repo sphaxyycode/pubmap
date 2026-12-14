@@ -1,0 +1,47 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Stop 1",
+    "lines": 1
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2.0045,
+     46.0045
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Stop 2",
+    "lines": 2
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2.0095,
+     46.0045
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Stop 3",
+    "lines": 3
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2.0145,
+     46.0045
+    ]
+   }
+  }
+ ]
+}

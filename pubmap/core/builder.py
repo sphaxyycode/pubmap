@@ -1,0 +1,313 @@
+"""Assembles the static site: index.html, pubmap.js, pubmap.css, config.json, data/, lib/, fonts/."""
+import json
+import os
+import re
+import shutil
+import unicodedata
+from html import escape
+
+from qgis.core import QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsLayerTree, QgsProject
+
+from . import basemaps, exporter, symbology
+from .config import FONTS, group_path, scale_to_zoom
+from ..i18n import tr, tr_to
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WEB = os.path.join(HERE, "web")
+VERSION = "0.4.1"
+
+# Fixed page strings (the rest is translated by pubmap.js)
+SITE_EN = {"Récit de la carte": "Map story", "Ouvrir ou fermer le panneau": "Open or close the panel",
+           "Chapitres": "Chapters", "Légende": "Legend", "Couches": "Layers", "Sources et méthode": "Sources and method",
+           "Carte": "Map", "Cette carte nécessite JavaScript.": "This map needs JavaScript."}
+
+
+ADVANCED = ("measure", "table", "share", "png", "print", "coords", "bookmarks", "minimap", "globe")
+
+
+def runtime_tools(tools):
+    """Tools written into the site: the "advanced tools" switch turns them all off without losing the choices."""
+    out = dict(tools)
+    if tools.get("advanced", True) is False:
+        for k in ADVANCED:
+            out[k] = False
+    return out
+
+
+def project_bookmarks(project):
+    """Spatial bookmarks of the QGIS project (name + WGS 84 extent), for the site's "Bookmarks" menu."""
+    out = []
+    try:
+        for bm in project.bookmarkManager().bookmarks():
+            ext = bm.extent()
+            ct = QgsCoordinateTransform(ext.crs(), QgsCoordinateReferenceSystem("EPSG:4326"), project)
+            b = exporter.valid_bounds(ct.transformBoundingBox(ext))
+            if b:
+                out.append({"name": bm.name(), "bounds": [round(v, 5) for v in b]})
+    except Exception:  # noqa: BLE001 — signets illisibles : on n'en propose pas
+        return []
+    return out
+
+
+def site_t(text, lang):
+    return SITE_EN.get(text, text) if lang == "en" else text
+
+
+def site_lang(cfg):
+    """Language of the exported site: the one chosen in the Publish step, else the workshop's."""
+    from .. import i18n
+    lang = (cfg.get("publish") or {}).get("lang") or i18n.LANG
+    return lang if lang in ("fr", "en") else "fr"
+GENERATOR = "PubMap " + VERSION
+
+
+def slug(text, fallback="couche"):
+    t = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode()
+    t = re.sub(r"[^a-zA-Z0-9]+", "-", t).strip("-").lower()
+    return t[:40] or fallback
+
+
+def ordered_layers(cfg, project=None):
+    """Enabled layers, top to bottom as in the QGIS Layers panel."""
+    project = project or QgsProject.instance()
+    out = []
+    for node in project.layerTreeRoot().findLayers():
+        lyr = node.layer()
+        lc = cfg["layers"].get(lyr.id()) if lyr else None
+        if lc and lc.get("enabled") and lyr.type() == 0 and lyr.isSpatial():
+            out.append((lyr, lc))
+    return out
+
+
+def qgis_zoom_range(layer):
+    """MapLibre zoom range matching QGIS scale-dependent visibility: (min, max), None = no limit."""
+    if not layer.hasScaleBasedVisibility():
+        return None, None
+    ext = exporter.extent_wgs84(layer)
+    lat = (ext[1] + ext[3]) / 2 if ext else 45.0
+    # minimumScale = smallest scale (farthest view); 0 = no limit
+    return scale_to_zoom(layer.minimumScale(), lat), scale_to_zoom(layer.maximumScale(), lat)
+
+
+def layer_tree(cfg, project, ids):
+    """Tree of QGIS groups holding only the exported layers (site ids), top to bottom."""
+    groups = cfg.get("groups", {})
+
+    def walk(node):
+        out = []
+        for ch in node.children():
+            if QgsLayerTree.isGroup(ch):
+                kids = walk(ch)
+                if not kids:
+                    continue
+                g = groups.get(group_path(ch), {})
+                out.append({"group": g.get("name") or ch.name(), "exclusive": bool(g.get("exclusive", ch.isMutuallyExclusive())),
+                            "visible": bool(g.get("visible", ch.itemVisibilityChecked())),
+                            "collapsed": bool(g.get("collapsed", False)), "children": kids})
+            elif QgsLayerTree.isLayer(ch) and ch.layerId() in ids:
+                out.append(ids[ch.layerId()])
+        return out
+    return walk(project.layerTreeRoot())
+
+
+def build(cfg, out_dir, project=None, log=print):
+    """Builds the site in out_dir (created or updated). Returns a summary."""
+    project = project or QgsProject.instance()
+    data_dir = os.path.join(out_dir, "data")
+    os.makedirs(data_dir, exist_ok=True)
+    precision = int(cfg["publish"].get("precision", 5))
+    lang = site_lang(cfg)
+    layers_rt, warnings, ids = [], [], {}
+    total_feats, total_bytes = 0, 0
+    extents = []
+    used = set()
+    images = {}
+    img_dir = os.path.join(data_dir, "img")
+    if os.path.isdir(img_dir):  # images from a previous export
+        shutil.rmtree(img_dir)
+
+    for lyr, lc in reversed(ordered_layers(cfg, project)):  # bottom to top
+        name = lc.get("name") or lyr.name()
+        lid = slug(name)
+        while lid in used:
+            lid += "-b"
+        used.add(lid)
+        ids[lyr.id()] = lid
+        if lc.get("mode") == "proportional" and lc["prop"].get("field"):
+            f = lc["prop"]["field"]
+            i = lyr.fields().indexOf(f)
+            vmax = float(lyr.maximumValue(i) or 0) if i >= 0 else 0
+            res = symbology.proportional(lc, vmax)
+            as_points = True
+        else:
+            res = symbology.translate(lyr, name)
+            as_points = False
+        for w in res["warnings"]:
+            warnings.append("%s : %s" % (name, w))
+        popup = lc.get("popup", {})
+        pfields = [p for p in popup.get("fields", []) if p.get("show")]
+        fields = list(dict.fromkeys(res["fields"] + [p["name"] for p in pfields] +
+                                    [x for x in (popup.get("title"), lc.get("label")) if x]))
+        path = os.path.join(data_dir, lid + ".geojson")
+        log(tr("Export de « %s »…") % name)
+        n, size = exporter.write_layer(lyr, path, fields, precision, lc.get("simplify", 0), as_points,
+                                       lc.get("label"), symbology.geom_kind(lyr) == "point",
+                                       computed=res.get("computed"), keyed=res.get("keyed"))
+        for iname, data in res.get("images", {}).items():
+            if iname not in images:
+                os.makedirs(os.path.join(data_dir, "img"), exist_ok=True)
+                with open(os.path.join(data_dir, "img", iname + ".png"), "wb") as fimg:
+                    fimg.write(data)
+                images[iname] = {"url": "data/img/%s.png" % iname, "ratio": symbology.RATIO,
+                                 "w": int.from_bytes(data[16:20], "big"), "h": int.from_bytes(data[20:24], "big")}
+                total_bytes += len(data)
+        total_feats += n
+        total_bytes += size
+        ext = exporter.extent_wgs84(lyr)
+        if ext:
+            extents.append(ext)
+        overlay = None
+        if res.get("overlay"):
+            ov = symbology.render_overlay(lyr)
+            if ov:
+                oimg, corners = ov
+                os.makedirs(os.path.join(data_dir, "img"), exist_ok=True)
+                opath = os.path.join(data_dir, "img", lid + "-degrade.png")
+                oimg.save(opath, "PNG")
+                total_bytes += os.path.getsize(opath)
+                overlay = {"url": "data/img/%s-degrade.png" % lid, "coordinates": corners}
+            else:
+                warnings.append(tr("%s : dégradé non rendu (emprise vide)") % name)
+        zq = qgis_zoom_range(lyr)
+        zmin = lc.get("minzoom") if lc.get("minzoom") is not None else zq[0]
+        zmax = lc.get("maxzoom") if lc.get("maxzoom") is not None else zq[1]
+        layers_rt.append({
+            "overlay": overlay, "opacity": max(0, min(100, int(lc.get("opacity", 100)))) / 100,
+            "minzoom": zmin, "maxzoom": zmax, "download": bool(lc.get("download")),
+            "id": lid, "name": name, "file": "data/%s.geojson" % lid, "kind": res["kind"],
+            "parts": res["parts"], "filter": res["filter"], "legend": res["legend"],
+            "popup": {"title": popup.get("title"), "fields": [{"name": p["name"], "label": p.get("label") or p["name"]} for p in pfields]},
+            "label": lc.get("label"), "visible": lc.get("visible", True), "toggle": lc.get("toggle", True),
+            "inLegend": lc.get("legend", True), "count": n,
+        })
+        log(tr("   %d entités, %.0f ko") % (n, size / 1024))
+        if size > 25 * 1048576:
+            warnings.append(tr("%s : fichier de %.0f Mo, au-delà de la limite de 25 Mo par fichier de Cloudflare Pages (simplifie ou filtre la couche)") % (name, size / 1048576))
+        elif size > 8 * 1048576:
+            warnings.append(tr("%s : fichier lourd (%.0f Mo) : une simplification accélérerait le chargement") % (name, size / 1048576))
+        if lc.get("label") and n > 600:
+            warnings.append(tr("%s : %d entités, seules les 600 plus grandes reçoivent une étiquette") % (name, n))
+        for it in res["legend"].get("items", []):   # labels produced by PubMap: in the site language
+            for fr in ("Autres valeurs", "Densité"):
+                if it.get("label") == tr(fr):
+                    it["label"] = tr_to(fr, lang)
+
+    # Area of interest: outline + veil
+    territory = None
+    t = cfg.get("territory", {})
+    tl = project.mapLayer(t.get("layer")) if t.get("layer") else None
+    if tl is not None:
+        tp = os.path.join(data_dir, "_territoire.geojson")
+        if exporter.write_union(tl, tp, precision):
+            territory = {"file": "data/_territoire.geojson", "outline": t.get("outline", "#1d2321"),
+                         "width": float(t.get("width", 2)), "mask": float(t.get("mask", 0.6))}
+            total_bytes += os.path.getsize(tp)
+
+    # Initial view
+    view = dict(cfg["view"])
+    bounds = view.get("bounds") if view.get("source") == "canevas" else None
+    if view.get("source") == "territoire" and tl is not None:
+        bounds = exporter.extent_wgs84(tl)
+    if not bounds and view.get("source") == "canevas":  # no canvas (export without a GUI)
+        bounds = exporter.project_view_wgs84(project)
+    if not bounds and extents:
+        bounds = [min(e[0] for e in extents), min(e[1] for e in extents), max(e[2] for e in extents), max(e[3] for e in extents)]
+    view["bounds"] = bounds
+
+    story = cfg["story"]
+    chapters, ch_ids = [], set()
+    for i, ch in enumerate(story.get("chapters", [])):
+        cid = slug(ch.get("title"), "chapitre-%d" % (i + 1))
+        while cid in ch_ids:
+            cid += "-b"
+        ch_ids.add(cid)
+        chapters.append({
+            "id": cid, "title": ch.get("title", ""), "text": ch.get("text", ""),
+            "bounds": ch.get("bounds"),
+            "layers": None if ch.get("layers") is None else [ids[x] for x in ch["layers"] if x in ids],
+        })
+
+    if cfg["layout"].get("folders", True):
+        hidden = set()
+
+        def mark(nodes, off):
+            for n in nodes:
+                if isinstance(n, dict):
+                    mark(n["children"], off or not n["visible"])
+                elif off:
+                    hidden.add(n)
+        mark(layer_tree(cfg, project, ids), False)
+        for L in layers_rt:
+            if L["id"] in hidden:
+                L["visible"] = False
+
+    theme = dict(cfg["theme"])
+    runtime = {
+        "generator": GENERATOR,
+        "lang": lang,
+        "meta": {k: story.get(k, "") for k in ("kicker", "title", "intro", "credits")},
+        "figures": [f for f in story.get("figures", []) if f.get("value") or f.get("label")],
+        "theme": theme, "layout": cfg["layout"],
+        "fonts": {k: {"family": FONTS[theme[k]][1], "stack": FONTS[theme[k]][2]} for k in ("fontTitle", "fontBody")},
+        "story": {"mode": story.get("mode", "onglets") if chapters else "aucun", "chapters": chapters},
+        "basemap": basemaps.runtime_spec(cfg["basemap"], lang),
+        "basemaps": [basemaps.runtime_spec(dict(cfg["basemap"], id=b), lang) for b in basemaps.choices(cfg["basemap"])],
+        "territory": territory, "view": view,
+        "layers": list(reversed(layers_rt)), "images": images,  # the site receives layers top to bottom, like QGIS
+        "tree": layer_tree(cfg, project, ids) if cfg["layout"].get("folders", True) else None,
+        "tools": runtime_tools(cfg.get("tools", {})),
+        "bookmarks": project_bookmarks(project),
+        "advanced": cfg.get("advanced", {}),
+    }
+    with open(os.path.join(out_dir, "config.json"), "w", encoding="utf-8") as f:
+        json.dump(runtime, f, ensure_ascii=False, indent=1)
+
+    # Site files
+    for name in ("pubmap.js", "pubmap.css", "favicon.png", "apple-touch-icon.png"):
+        shutil.copy2(os.path.join(WEB, name), os.path.join(out_dir, name))
+    lib = os.path.join(out_dir, "lib")
+    os.makedirs(lib, exist_ok=True)
+    for name in os.listdir(os.path.join(WEB, "lib")):
+        shutil.copy2(os.path.join(WEB, "lib", name), os.path.join(lib, name))
+    fonts = os.path.join(out_dir, "fonts")
+    os.makedirs(fonts, exist_ok=True)
+    for key in {theme["fontTitle"], theme["fontBody"]}:  # only the fonts in use
+        for fn in os.listdir(os.path.join(WEB, "fonts")):
+            if fn.startswith(key + "-latin") or fn == "LICENSE-%s.txt" % key:
+                shutil.copy2(os.path.join(WEB, "fonts", fn), os.path.join(fonts, fn))
+    with open(os.path.join(WEB, "index.html"), encoding="utf-8") as f:
+        html = f.read()
+    title = story.get("title") or site_t("Carte", lang)
+    desc = re.sub(r"[*_\[\]()#]", "", (story.get("intro") or "").split("\n")[0])[:200]
+    html = (html.replace("{{TITLE}}", escape(title)).replace("{{DESCRIPTION}}", escape(desc))
+            .replace("{{GENERATOR}}", GENERATOR).replace("{{LANG}}", lang))
+    og = ('<meta property="og:type" content="website">\n  <meta property="og:title" content="%s">\n'
+          '  <meta property="og:description" content="%s">\n  <meta name="twitter:card" content="summary">'
+          % (escape(title), escape(desc)))
+    html = html.replace("{{OG}}", og)
+    html = re.sub(r"\{\{t:([^}]+)\}\}", lambda m: escape(site_t(m.group(1), lang)), html)
+    with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8") as f:
+        f.write(html)
+
+    # Files from a previous export that are no longer used (renamed or removed layers, fonts)
+    keep = {L["id"] + ".geojson" for L in layers_rt} | {"_territoire.geojson"} if territory else {L["id"] + ".geojson" for L in layers_rt}
+    for fn in os.listdir(data_dir):
+        if fn.endswith(".geojson") and fn not in keep:
+            os.remove(os.path.join(data_dir, fn))
+    for fn in os.listdir(fonts):
+        if not any(fn.startswith(k + "-latin") or fn == "LICENSE-%s.txt" % k for k in {theme["fontTitle"], theme["fontBody"]}):
+            os.remove(os.path.join(fonts, fn))
+
+    size = sum(os.path.getsize(os.path.join(dp, fn)) for dp, _, fns in os.walk(out_dir) for fn in fns)
+    return {"layers": len(layers_rt), "features": total_feats, "data_bytes": total_bytes, "site_bytes": size,
+            "warnings": warnings, "chapters": len(chapters)}
