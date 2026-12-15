@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as out:
         site = json.load(f)
     assert res["layers"] == 3 and res["features"] == 17, res
     assert [c["kind"] for c in site["layers"]].count("polygon") == 1
-    for name in ("index.html", "pubmap.js", "pubmap.css", "lib/maplibre-gl.mjs", "lib/MAPLIBRE-LICENSE.txt", "lib/PUBMAP-LICENSE.txt"):
+    for name in ("index.html", ".nojekyll", "pubmap.js", "pubmap.css", "lib/maplibre-gl.mjs", "lib/MAPLIBRE-LICENSE.txt", "lib/PUBMAP-LICENSE.txt"):
         assert os.path.isfile(os.path.join(out, name)), name
     assert len([n for n in os.listdir(os.path.join(out, "data")) if n.endswith(".geojson")]) == 3
 print("OK: 3 layers, 17 features")

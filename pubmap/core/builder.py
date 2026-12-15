@@ -14,7 +14,7 @@ from ..i18n import tr, tr_to
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(HERE, "web")
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 PROJECT_URL = "https://github.com/sphaxyycode/pubmap"  # linked at the bottom of every exported site
 
 # Fixed page strings (the rest is translated by pubmap.js)
@@ -385,6 +385,9 @@ def build(cfg, out_dir, project=None, log=print):
     html = re.sub(r"\{\{t:([^}]+)\}\}", lambda m: escape(site_t(m.group(1), lang)), html)
     with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8") as f:
         f.write(html)
+    # GitHub Pages runs Jekyll by default, which drops files starting with "_" (data/_territoire.geojson)
+    with open(os.path.join(out_dir, ".nojekyll"), "w", encoding="utf-8"):
+        pass
 
     # Files from a previous export that are no longer used (renamed or removed layers, fonts)
     keep = {L["id"] + ".geojson" for L in layers_rt} | {"_territoire.geojson"} if territory else {L["id"] + ".geojson" for L in layers_rt}
