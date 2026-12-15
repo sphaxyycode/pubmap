@@ -14,7 +14,7 @@ from ..i18n import tr, tr_to
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(HERE, "web")
-VERSION = "0.6.1"
+VERSION = "0.6.2"
 PROJECT_URL = "https://github.com/sphaxyycode/pubmap"  # linked at the bottom of every exported site
 
 # Fixed page strings (the rest is translated by pubmap.js)
@@ -175,7 +175,7 @@ def build(cfg, out_dir, project=None, log=print):
     total_feats, total_bytes = 0, 0
     extents = []
     used = set()
-    images = {}
+    images, missing = {}, []
     img_dir = os.path.join(data_dir, "img")
     if os.path.isdir(img_dir):  # images from a previous export
         shutil.rmtree(img_dir)
@@ -183,12 +183,19 @@ def build(cfg, out_dir, project=None, log=print):
     theme = dict(cfg["theme"])
     frame = cfg["view"].get("bounds") if cfg["view"].get("source") == "canevas" else None
     if not frame:  # area of the vector layers: what an image of a world-wide service must cover
-        boxes = [b for b in (exporter.extent_wgs84(x) for x, _ in ordered_layers(cfg, project) if x.type() == 0) if b]
+        boxes = [b for b in (exporter.extent_wgs84(x) for x, _ in ordered_layers(cfg, project) if x.type() == 0 and x.isValid()) if b]
         if boxes:
             frame = [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
 
     for lyr, lc in reversed(ordered_layers(cfg, project)):  # bottom to top
         name = lc.get("name") or lyr.name()
+        if not lyr.isValid():  # moved or deleted file, service out of reach
+            missing.append(name)
+            log(tr("⚠ « %s » ignorée : source introuvable") % name)
+            continue
+        if not raster.is_raster(lyr) and lyr.featureCount() == 0:  # also avoids loading large joined tables for nothing
+            warnings.append(tr("%s : couche vide, non exportée") % name)
+            continue
         lid = slug(name)
         while lid in used:
             lid += "-b"
@@ -249,6 +256,8 @@ def build(cfg, out_dir, project=None, log=print):
                 total_bytes += len(data)
         total_feats += n
         total_bytes += size
+        if n == 0:
+            warnings.append(tr("%s : aucune entité exportée (couche vide, ou filtre trop strict)") % name)
         ext = exporter.extent_wgs84(lyr)
         if ext:
             extents.append(ext)
@@ -289,6 +298,9 @@ def build(cfg, out_dir, project=None, log=print):
             for fr in ("Autres valeurs", "Densité"):
                 if it.get("label") == tr(fr):
                     it["label"] = tr_to(fr, lang)
+
+    if missing:
+        warnings.insert(0, tr("Source introuvable, non exporté : %s. Dans QGIS : clic droit sur la couche > Modifier la source de données") % ", ".join(reversed(missing)))
 
     # Area of interest: outline + veil
     territory = None

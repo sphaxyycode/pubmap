@@ -197,6 +197,31 @@ def write_layer(layer, path, fields, precision=5, simplify_m=0, as_points=False,
     return n, os.path.getsize(path)
 
 
+def estimate_size(layer, n_fields, precision=5, as_points=False):
+    """Rough size in bytes of the exported file, from a sample of geometries (attributes: 25 bytes per field)."""
+    count = layer.featureCount()
+    if count <= 0:
+        return 0
+    precision = auto_precision(layer, _transform(layer), precision)
+    if as_points:
+        return int(count * (110 + 25 * n_fields))
+    if count <= 2000:
+        requests = [QgsFeatureRequest()]
+    else:  # ids spread over the whole file (neighbours look alike), or the first features if ids are not plain numbers
+        step = count // 1000
+        requests = [QgsFeatureRequest().setFilterFids([1 + step * i for i in range(1000)]), QgsFeatureRequest().setLimit(1000)]
+    sizes = []
+    for req in requests:
+        for feat in layer.getFeatures(req.setSubsetOfAttributes([])):
+            g = feat.geometry()
+            if not g.isNull():  # two numbers of about 4 + precision characters for each vertex
+                sizes.append(g.constGet().nCoordinates())
+        if len(sizes) >= 100:
+            break
+    vertices = sum(sizes) / len(sizes) if sizes else 1
+    return int(count * (90 + 25 * n_fields + vertices * (2 * precision + 9)))
+
+
 def write_union(layer, path, precision=5):
     """Merges all the features of a polygon layer (outline of an area)."""
     geoms = [QgsGeometry(f.geometry()) for f in layer.getFeatures() if f.hasGeometry()]

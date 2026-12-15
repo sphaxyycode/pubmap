@@ -14,7 +14,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from ..core import builder, config, diagrams, raster, symbology
+from ..core import builder, config, diagrams, exporter, raster, symbology
 from ..core.exporter import valid_bounds
 from ..core import basemaps as basemaps_mod
 from ..core.basemaps import BASEMAPS
@@ -46,6 +46,10 @@ STEPS = [("01", tr("Couches"), tr("données, styles, fenêtres")), ("02", tr("St
 Horizontal = Qt.Orientation.Horizontal
 Checked, Unchecked = Qt.CheckState.Checked, Qt.CheckState.Unchecked
 ItemEditable = Qt.ItemFlag.ItemIsEditable
+
+
+MANY = 100000  # features: above this number, the layer row shows the count instead of the kind of style
+HEAVY = 25 * 1048576  # estimated bytes above which the export asks for a confirmation
 
 
 def symbol_pixmap(layer, size=20):
@@ -774,8 +778,14 @@ class PubMapDialog(QDialog):
                     res = symbology.translate(lyr, lyr.name()) if not img and lc.get("mode") != "proportional" else None
                     rtype = {"wms": "WMS", "wmts": "WMTS", "xyz": "XYZ"}.get(raster.service(lyr), tr("fichier")) if img else (lyr.renderer().type() if lyr.renderer() else "?").replace("singleSymbol", tr("unique")) \
                         .replace("pointCluster", tr("points regroupés")).replace("pointDisplacement", tr("points regroupés")).replace("categorizedSymbol", tr("catégorisé")).replace("graduatedSymbol", tr("gradué")) \
-                        .replace("RuleRenderer", tr("règles")).replace("nullSymbol", tr("sans symbole"))
+                        .replace("RuleRenderer", tr("règles")).replace("nullSymbol", tr("sans symbole")).replace("embeddedSymbol", tr("style du fichier"))
                     status = "⚠ %d" % len(res["warnings"]) if res and res["warnings"] else "✓"
+                    if not lyr.isValid():
+                        rtype, status = "⚠", tr("source introuvable")
+                    elif not img and lyr.featureCount() == 0:
+                        rtype, status = "⚠", tr("couche vide")
+                    elif not img and lyr.featureCount() > MANY:
+                        rtype, status = "⚠", tr("%s entités") % "{:,}".format(lyr.featureCount()).replace(",", "\u202f")
                     tog = Toggle(lc.get("enabled", False), accent)
                     tog.toggled.connect(lambda v, lid=lyr.id(): self.enable_layer(lid, v))
                     self.layer_toggles[lyr.id()] = tog
@@ -923,6 +933,9 @@ class PubMapDialog(QDialog):
         heat = lyr.renderer() is not None and lyr.renderer().type() == "heatmapRenderer"
         self.cluster_box.setVisible(symbology.geom_kind(lyr) == "point" and not prop and not heat and not (diag and lc.get("diagrams", True)))
         self.k_more.setVisible(bool((lc.get("cluster") or {}).get("on")))
+        if not lyr.isValid():
+            self.l_report.setText(tr("⚠ Source introuvable : QGIS ne trouve plus le fichier ou le service de cette couche, elle ne sera pas exportée. Dans QGIS : clic droit sur la couche > Modifier la source de données."))
+            return
         if prop:
             self.l_report.setText(tr("Cercles proportionnels calculés par PubMap (le style QGIS est ignoré)."))
             return
@@ -1727,12 +1740,42 @@ class PubMapDialog(QDialog):
         self.log.appendPlainText(text)
         QApplication.processEvents()
 
+    def heavy_layers(self):
+        """Enabled vector layers whose file would be too large for a browser: [(name, features, bytes)]."""
+        out = []
+        for lyr, lc in builder.ordered_layers(self.cfg, self.project):
+            if lyr.type() != 0 or not lyr.isValid():
+                continue
+            fields = [f for f in lc.get("popup", {}).get("fields", []) if f.get("show") or f.get("filter")]
+            size = exporter.estimate_size(lyr, len(fields), int(self.cfg["publish"].get("precision", 5)), lc.get("mode") == "proportional")
+            if size > HEAVY:
+                out.append((lc.get("name") or lyr.name(), lyr.featureCount(), size))
+        return out
+
+    def confirm_heavy(self):
+        heavy = self.heavy_layers()
+        if not heavy:
+            return True
+        lines = "\n".join(tr("• %s : %s entités, environ %d Mo") % (n, "{:,}".format(c).replace(",", "\u202f"), b / 1048576) for n, c, b in heavy)
+        box = QMessageBox(QMessageBox.Icon.Warning, "PubMap", tr(
+            "Ces couches sont très lourdes pour un site web :\n%s\n\nL'export peut être long et la carte risque de ne pas s'afficher, surtout sur un téléphone. "
+            "Dans QGIS, garde seulement ta zone d'étude (outil Couper, ou Filtrer), puis réessaie.") % lines,
+            QMessageBox.StandardButton.NoButton, self)
+        go = box.addButton(tr("Exporter quand même"), QMessageBox.ButtonRole.AcceptRole)
+        stop = box.addButton(tr("Annuler"), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(stop)
+        box.setEscapeButton(stop)
+        box.exec()
+        return box.clickedButton() is go
+
     def export(self, preview=False):
         if getattr(self, "_busy", False):  # an export is already running (double click)
             return
         if not self.enabled_layers():
             QMessageBox.information(self, "PubMap", tr("Active au moins une couche (étape 01 · Couches)."))
             self.go(0)
+            return
+        if not self.confirm_heavy():
             return
         self.go(4)
         if preview:

@@ -17,7 +17,7 @@ import math
 import re
 
 from qgis.core import (
-    Qgis, QgsCategorizedSymbolRenderer, QgsExpressionContext, QgsExpressionContextUtils, QgsFillSymbol,
+    Qgis, QgsCategorizedSymbolRenderer, QgsExpressionContext, QgsExpressionContextUtils, QgsFeatureRequest, QgsFillSymbol,
     QgsGraduatedSymbolRenderer, QgsMapToPixel, QgsMapUnitScale, QgsPointXY, QgsProperty, QgsRenderContext,
     QgsRuleBasedRenderer, QgsSimpleFillSymbolLayer, QgsSimpleLineSymbolLayer, QgsSimpleMarkerSymbolLayer,
     QgsSingleSymbolRenderer, QgsSymbolLayer, QgsWkbTypes,
@@ -905,6 +905,23 @@ def _hairlines(parts):
         paint["line-width"] = 1
 
 
+def _embedded(layer, r, T):
+    """MapInfo, KML, DXF…: the symbol is stored in each feature. The most common one of a sample stands for the layer."""
+    req = QgsFeatureRequest().setSubsetOfAttributes([]).setLimit(500)
+    req.setFlags(_enum(Qgis, "FeatureRequestFlag", "EmbeddedSymbols"))
+    seen = {}
+    for feat in layer.getFeatures(req):
+        s = feat.embeddedSymbol()
+        if s is not None:
+            k = s.dump()
+            seen.setdefault(k, [0, s.clone()])[0] += 1
+    if not seen:
+        return r.defaultSymbol()
+    if len(seen) > 1:
+        T.warn(tr("%d styles différents dans le fichier : le plus fréquent est repris. Catégorise la couche dans QGIS pour les garder tous") % len(seen))
+    return max(seen.values(), key=lambda v: v[0])[1]
+
+
 def translate(layer, display_name):
     """Translates the rendering of a layer.
 
@@ -982,6 +999,9 @@ def translate(layer, display_name):
             filt = ["any"] + conds
     elif isinstance(r, QgsSingleSymbolRenderer):
         parts = symbol_parts(T, r.symbol(), kind, op)
+        legend["items"].append(_legend_item(display_name, parts, lkind))
+    elif rtype == "embeddedSymbol":
+        parts = symbol_parts(T, _embedded(layer, r, T), kind, op)
         legend["items"].append(_legend_item(display_name, parts, lkind))
     elif r is not None:
         # Rules, classifications on an expression, 2.5D…: QGIS gives the key of each feature

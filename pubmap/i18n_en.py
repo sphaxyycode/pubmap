@@ -431,4 +431,23 @@ EN = {
     "image de %.0f Mo, au-delà de la limite de 25 Mo par fichier de Cloudflare Pages":
         "%.0f MB image, above the 25 MB per file limit of Cloudflare Pages",
     "rien à dessiner sur l'emprise : couche ignorée": "nothing to draw in this extent: layer skipped",
+    # 0.6.2
+    "source introuvable": "source not found",
+    "⚠ « %s » ignorée : source introuvable": "⚠ “%s” skipped: source not found",
+    "Source introuvable, non exporté : %s. Dans QGIS : clic droit sur la couche > Modifier la source de données":
+        "Source not found, not exported: %s. In QGIS: right-click the layer > Change Data Source",
+    "⚠ Source introuvable : QGIS ne trouve plus le fichier ou le service de cette couche, elle ne sera pas exportée. Dans QGIS : clic droit sur la couche > Modifier la source de données.":
+        "⚠ Source not found: QGIS cannot find the file or service of this layer, so it will not be exported. In QGIS: right-click the layer > Change Data Source.",
+    "%s : aucune entité exportée (couche vide, ou filtre trop strict)": "%s: no feature exported (empty layer, or filter too strict)",
+    "couche vide": "empty layer",
+    "%s entités": "%s features",
+    "style du fichier": "style from the file",
+    "%s : couche vide, non exportée": "%s: empty layer, not exported",
+    "%d styles différents dans le fichier : le plus fréquent est repris. Catégorise la couche dans QGIS pour les garder tous":
+        "%d different styles in the file: the most common one is used. Categorize the layer in QGIS to keep them all",
+    "• %s : %s entités, environ %d Mo": "• %s: %s features, about %d MB",
+    "Ces couches sont très lourdes pour un site web :\n%s\n\nL'export peut être long et la carte risque de ne pas s'afficher, surtout sur un téléphone. Dans QGIS, garde seulement ta zone d'étude (outil Couper, ou Filtrer), puis réessaie.":
+        "These layers are very large for a website:\n%s\n\nThe export may take long and the map may not display, especially on a phone. In QGIS, keep only your study area (Clip tool, or Filter), then try again.",
+    "Exporter quand même": "Export anyway",
+    "Annuler": "Cancel",
 }

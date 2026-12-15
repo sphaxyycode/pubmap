@@ -88,6 +88,8 @@ def stylesheet(accent):
     return f"""
     QDialog#PubMap, QWidget#page, QScrollArea, QScrollArea > QWidget > QWidget {{ background: {BG}; }}
     QWidget {{ color: {TEXT}; font-family: "{body}"; font-size: 13px; }}
+    QMessageBox {{ background: {SURFACE}; }}  /* otherwise the text of the theme on the background of the system */
+    QMessageBox QLabel {{ background: transparent; color: {TEXT}; }}
     QToolTip {{ background: {SURFACE2}; color: {TEXT}; border: 1px solid {LINE}; padding: 6px; }}
 
     /* En-tête */
