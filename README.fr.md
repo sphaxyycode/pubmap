@@ -77,11 +77,14 @@ se choisit dans les préférences (bouton ⚙ de l'en-tête) ou suit celle de la
 
 | Étape | Ce qu'on y règle |
 |---|---|
-| 01 Couches | couches publiées, nom, style QGIS ou cercles proportionnels, champs des fenêtres d'information, étiquettes, simplification |
+| 01 Couches | couches publiées, nom, style QGIS ou cercles proportionnels, champs des fenêtres d'information, champs que le visiteur peut filtrer, regroupement des points proches, étiquettes, simplification |
 | 02 Style | thème de départ (Clair, Sombre, Éditorial, Verre), 5 couleurs, arrondis, ombre, verre, panneau (gauche, droite, flottant, bas, minimal), mode téléphone (tiroir, pile), polices intégrées, CSS et HTML libres, avec maquette en direct |
 | 03 Récit | surtitre, titre-message, introduction (markdown léger), 4 chiffres clés, chapitres (onglets ou défilement) avec emprise capturée sur le canevas et couches visibles, sources |
-| 04 Fond | fonds sans clé (IGN Géoplateforme, OpenFreeMap) ou fond personnalisé (XYZ, WMTS, style MapLibre), textes masquables, gris, opacité, territoire (contour + voile), vue initiale, zooms |
+| 04 Fond | fonds sans clé (IGN Géoplateforme, OpenFreeMap) ou fond personnalisé (XYZ, WMTS, style MapLibre), textes masquables, gris, opacité, territoire (contour + voile), vue initiale, zooms, carte bloquée sur son emprise |
 | 05 Publier | langue du site (français ou anglais), aperçu local, export, bilan (couches, entités, poids), avertissements de traduction et de poids |
+
+Le bouton **Configuration** de l'en-tête enregistre tous ces réglages dans un fichier `.json` et les recharge, dans le même
+projet ou dans un autre : les couches sont retrouvées par identifiant, puis par nom.
 
 ### Dans l'atelier
 
@@ -93,8 +96,8 @@ se choisit dans les préférences (bouton ⚙ de l'en-tête) ou suit celle de la
 
 ### Outils de la carte (chacun se désactive)
 
-Recherche dans les données · plein écran · vue initiale · ma position · échelle · rotation et boussole · nom au survol ·
-Ctrl + molette pour une carte intégrée · mesure des distances et surfaces · table attributaire (filtre, tri, export CSV) ·
+Recherche dans les données · recherche d'adresse (IGN pour la France, OpenStreetMap pour le monde) · filtres par valeur, nombre, date ou texte · plein écran · vue initiale · ma position · échelle · rotation et boussole · nom au survol ·
+Ctrl + molette pour une carte intégrée · mesure des distances et surfaces (clic droit pour terminer, la forme reste jusqu'au clic sur sa croix) · table attributaire (filtre, tri, export CSV) ·
 partage de la vue et code d'intégration (iframe) · export PNG · impression · coordonnées sous la souris ·
 signets du projet QGIS · mini-carte · globe. Les outils avancés se coupent d'un seul interrupteur et peuvent se replier
 derrière un bouton « clé » dans le site.
@@ -111,7 +114,9 @@ derrière un bouton « clé » dans le site.
 - Boutons des couches au choix : dans une liste à part, ou directement dans la légende (Style > Mise en page).
 - Accents : textes normalisés, et réparés quand une couche a été lue avec le mauvais encodage.
 - Dégradés (linéaires, radiaux, ombrés) : peints par QGIS dans une image Web Mercator calée sous la couche.
-- Restent approximés (avec avertissement) : marqueurs aux sommets, regroupements de points.
+- Regroupements : les points proches forment des cercles numérotés ; un clic zoome dessus.
+- Couches images : les services WMS, WMTS et XYZ sont utilisés en direct (WMS interrogeable au clic), les rasters locaux sont dessinés par QGIS dans une image, avec leur style et leur légende. PubMap teste chaque service et prévient s'il refuse les autres sites.
+- Restent approximés (avec avertissement) : marqueurs aux sommets.
 
 Testé sur 15 projets (≈ 170 couches) : aucun échec d'export. Coordonnées allégées à l'export (Z/M retirés, sommets confondus supprimés).
 
@@ -132,31 +137,64 @@ Mise en ligne gratuite : Cloudflare Pages (glisser-déposer du dossier) ou
 
 ## Installation
 
-**Depuis QGIS** : Extensions → Installer/Gérer les extensions → Paramètres → cocher « Afficher les extensions
-expérimentales », puis chercher **PubMap**. Il apparaît dans le menu **Internet** et la barre d'outils Web.
+Nécessite **QGIS 3.40 ou ultérieur** (Qt 5), rien d'autre. Une fois activé, PubMap apparaît dans le menu **Internet** et la
+barre d'outils Web.
 
-**Depuis les sources** (développement) :
+### Depuis QGIS (Windows, Linux, macOS)
+
+Disponible dès que PubMap sera accepté dans le dépôt officiel des extensions : Extensions → Installer/Gérer les
+extensions → Paramètres → cocher « Afficher les extensions expérimentales », puis chercher **PubMap**.
+
+### Windows, depuis GitHub
+
+1. Sur la [page du dépôt](https://github.com/sphaxyycode/pubmap), cliquer sur **Code → Download ZIP**, puis clic droit sur
+   le fichier téléchargé → **Extraire tout**.
+2. Dans QGIS : Préférences → Profils utilisateurs → **Ouvrir le dossier du profil actif**. Dans la fenêtre qui s'ouvre,
+   aller dans `python`, puis `plugins` (créer ces dossiers s'ils n'existent pas). Le chemin habituel est
+   `%APPDATA%\QGIS\QGIS3\profiles\default\python\plugins`.
+3. Y copier le dossier **`pubmap`** qui se trouve *à l'intérieur* de `pubmap-main`. On doit obtenir
+   `plugins\pubmap\metadata.txt`.
+4. Redémarrer QGIS, puis cocher **PubMap** dans Extensions → Installer/Gérer les extensions → Installées.
+
+Pour mettre à jour, fermer QGIS et remplacer le dossier `pubmap` par le nouveau.
+
+> « Installer depuis un ZIP » ne fonctionne pas avec le fichier téléchargé sur GitHub : il contient tout le dépôt, pas
+> seulement le plugin.
+
+Avec Git, dans PowerShell (un simple `git pull` suffit ensuite pour mettre à jour, sans droits d'administrateur) :
+
+```powershell
+git clone https://github.com/sphaxyycode/pubmap.git
+$plugins = "$env:APPDATA\QGIS\QGIS3\profiles\default\python\plugins"
+New-Item -ItemType Directory -Force $plugins
+New-Item -ItemType Junction -Path "$plugins\pubmap" -Target "$PWD\pubmap\pubmap"
+```
+
+### Linux, depuis GitHub
 
 ```bash
 git clone https://github.com/sphaxyycode/pubmap.git
+mkdir -p ~/.local/share/QGIS/QGIS3/profiles/default/python/plugins
 ln -s "$PWD/pubmap/pubmap" ~/.local/share/QGIS/QGIS3/profiles/default/python/plugins/pubmap
 ```
 Puis redémarrer QGIS et activer **PubMap** dans Extensions → Installer/Gérer les extensions.
 
-Nécessite QGIS 3.40 ou ultérieur (Qt 5). QGIS 4 et Windows n'ont pas encore été testés : les retours sont les
-bienvenus dans les [issues](https://github.com/sphaxyycode/pubmap/issues).
+PubMap est développé et testé sous Linux. Windows et QGIS 4 n'ont pas encore été testés : les retours sont les bienvenus
+dans les [issues](https://github.com/sphaxyycode/pubmap/issues).
 
 ## Vie privée et réseau
 
-Le plugin n'envoie rien nulle part : le serveur d'aperçu n'écoute que sur 127.0.0.1 et l'export s'écrit dans le dossier
-choisi. Le site exporté charge les tuiles du fond de carte choisi (IGN Géoplateforme, OpenFreeMap ou votre propre
-adresse). Les fonds IGN couvrent surtout la France.
+Le plugin n'envoie aucune de vos données : le serveur d'aperçu n'écoute que sur 127.0.0.1 et l'export s'écrit dans le dossier
+choisi ; à l'export, il demande une image d'essai à chaque service WMS, WMTS ou XYZ publié. Le site exporté charge les
+tuiles du fond de carte choisi (IGN Géoplateforme, OpenFreeMap ou votre propre adresse) et les images de ces services
+chez leurs fournisseurs. Si vous activez la recherche d'adresse (coupée par défaut), ce que le visiteur tape est envoyé
+au service choisi : IGN ou OpenStreetMap. Les fonds IGN couvrent surtout la France.
 
 ## Tests (hors écran)
 
 ```bash
 QT_QPA_PLATFORM=offscreen python3 tests/test_export.py   # exporte tests/data/demo.qgs et contrôle le site
-QT_QPA_PLATFORM=offscreen python3 tests/test_features.py # diagrammes, accents, fond par défaut, boutons dans la légende
+QT_QPA_PLATFORM=offscreen python3 tests/test_features.py # diagrammes, accents, filtres, regroupements, images, fichiers de configuration
 QT_QPA_PLATFORM=offscreen python3 tests/grab_ui.py <projet.qgz> <dossier_images>
 python3 tests/shot_cdp.py http://127.0.0.1:PORT/ capture.png [largeur hauteur] [js]
 python3 docs/showcase/fetch_reunion.py                   # télécharge les données ouvertes de la carte du README

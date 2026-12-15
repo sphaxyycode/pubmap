@@ -362,4 +362,73 @@ EN = {
     "Repliés derrière un bouton": "Folded behind a button",
     "Désactivés, les outils avancés disparaissent du site sans perdre tes choix. Repliés, ils tiennent dans un seul bouton (clé) que le visiteur ouvre au besoin.":
         "When disabled, advanced tools disappear from the site and your choices are kept. When folded, they sit behind a single (wrench) button the visitor opens when needed.",
+    # 0.6.0
+    "points regroupés": "grouped points",
+    "Configuration": "Configuration",
+    "Enregistrer les réglages dans un fichier, ou reprendre ceux d'un fichier":
+        "Save the settings to a file, or load them from one",
+    "Enregistrer la configuration…": "Save the configuration…",
+    "Charger une configuration…": "Load a configuration…",
+    "Enregistrer la configuration": "Save the configuration",
+    "Charger une configuration": "Load a configuration",
+    "Configuration PubMap (*.json)": "PubMap configuration (*.json)",
+    "Configuration enregistrée :\n%s": "Configuration saved:\n%s",
+    "Enregistrement impossible :\n%s": "The file could not be saved:\n%s",
+    "Chargement impossible :\n%s": "The file could not be loaded:\n%s",
+    "Remplacer les réglages actuels de ce projet par ceux du fichier ?":
+        "Replace the current settings of this project with those of the file?",
+    "%d couche%s reconnue%s.": "%d layer%s recognised%s.",
+    "Absentes de ce projet : %s.": "Missing from this project: %s.",
+    "Ce fichier contient du code CSS ou HTML libre, qui sera ajouté au site. N'accepte que si tu sais d'où il vient.":
+        "This file contains custom CSS or HTML, which will be added to the site. Accept only if you know where it comes from.",
+    "FILTRE": "FILTER",
+    "Le visiteur peut filtrer la couche sur ce champ": "Visitors can filter the layer on this field",
+    "Colonne « Filtre » : le site propose au visiteur de filtrer la couche sur ce champ (valeurs à cocher, nombres ou dates entre deux bornes, texte).":
+        "“Filter” column: the site lets visitors filter the layer on this field (values to tick, numbers or dates between two bounds, text).",
+    "✓ QGIS dessine la couche dans une image à l'export, avec son style.":
+        "✓ QGIS draws the layer, with its style, into an image at export time.",
+    "✓ Le site demande ses images au service %s : toujours à jour, rien à copier.":
+        "✓ The site fetches its images from the %s service: always up to date, nothing to copy.",
+    "L'adresse tapée par le visiteur est envoyée au service choisi : IGN (France) ou OpenStreetMap (monde).":
+        "The address typed by the visitor is sent to the chosen service: IGN (France) or OpenStreetMap (world).",
+    "Distance de regroupement": "Grouping distance",
+    "Couleur des groupes": "Group colour",
+    "Service en direct": "Live service",
+    "Image figée": "Static image",
+    "Plus grand côté de l'image": "Longest side of the image",
+    "Interroger au clic": "Query on click",
+    "l'adresse contient une clé, visible par tous dans le site publié":
+        "the address contains a key, visible to everyone in the published site",
+    "Regrouper les points proches": "Group nearby points",
+    "Service en direct impossible : %s.": "Live service not possible: %s.",
+    "Recherche d'adresse": "Address search",
+    "Bloquer la carte sur cette emprise": "Lock the map to this extent",
+    "fichier": "file",
+    "image": "image",
+    "France (IGN)": "France (IGN)",
+    "Monde (OSM)": "World (OSM)",
+    "ce fichier n'est pas une configuration PubMap": "this file is not a PubMap configuration",
+    "ce fichier vient d'une version plus récente de PubMap": "this file comes from a newer version of PubMap",
+    "le service n'a pas renvoyé d'image en projection web (EPSG:3857)":
+        "the service did not return an image in the web projection (EPSG:3857)",
+    "ce serveur interdit l'affichage depuis un autre site (CORS) : choisis « Image figée »":
+        "this server does not allow display from another site (CORS): choose “Static image”",
+    "ce n'est pas un service web": "not a web service",
+    "service protégé par un identifiant, qui serait publié avec le site":
+        "the service is protected by credentials, which would be published with the site",
+    "le service n'a pas répondu à l'essai (%s)": "the service did not answer the test request (%s)",
+    "type de tuiles non pris en charge par le navigateur": "this type of tile is not supported by browsers",
+    "grille de tuiles dans une autre projection que celle du web (EPSG:3857)":
+        "the tile grid is not in the web projection (EPSG:3857)",
+    "service WMTS sans adresse de requête (REST)": "WMTS service without a query address (REST)",
+    "points écartés autour de leur position : regroupés dans le site":
+        "points spread around their position: grouped in the site",
+    "Couche image « %s »…": "Raster layer “%s”…",
+    "   image de %.1f Mo": "   %.1f MB image",
+    "%s : image figée à la place": "%s: static image used instead",
+    "adresse en http : un site en https ne pourra pas l'afficher":
+        "http address: a site served over https will not be able to display it",
+    "image de %.0f Mo, au-delà de la limite de 25 Mo par fichier de Cloudflare Pages":
+        "%.0f MB image, above the 25 MB per file limit of Cloudflare Pages",
+    "rien à dessiner sur l'emprise : couche ignorée": "nothing to draw in this extent: layer skipped",
 }

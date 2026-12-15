@@ -1,4 +1,5 @@
 """PubMap main window: the five-step workshop."""
+import json
 import os
 import tempfile
 
@@ -7,17 +8,17 @@ from qgis.PyQt.QtCore import QSize, Qt, QTimer, QUrl
 from qgis.PyQt.QtGui import QDesktopServices
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
-    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
     QTreeWidget, QTreeWidgetItem,
     QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
     QWidget,
 )
 
-from ..core import builder, config, diagrams, symbology
+from ..core import builder, config, diagrams, raster, symbology
 from ..core.exporter import valid_bounds
 from ..core import basemaps as basemaps_mod
 from ..core.basemaps import BASEMAPS
-from ..core.config import FONTS, LAYOUTS, MOBILE, PRESETS, SHADOWS, STORY_MODES, TOGGLES
+from ..core.config import FONTS, GEOCODERS, LAYOUTS, MOBILE, PRESETS, SHADOWS, STORY_MODES, TOGGLES
 from . import theme
 from .. import i18n
 from ..i18n import pl, tr
@@ -38,7 +39,7 @@ ADV_TOOLS = [("measure", tr("Mesure des distances et surfaces")), ("table", tr("
          ("print", tr("Impression")), ("coords", tr("Coordonnées sous la souris")),
          ("bookmarks", tr("Signets du projet QGIS")), ("minimap", tr("Mini-carte de situation")),
          ("globe", tr("Globe aux petites échelles"))]
-GLYPH = {"point": "●", "line": "╱", "polygon": "■"}
+GLYPH = {"point": "●", "line": "╱", "polygon": "■", "raster": "▦"}
 STEPS = [("01", tr("Couches"), tr("données, styles, fenêtres")), ("02", tr("Style"), tr("thème, mise en page, typo")),
          ("03", tr("Récit"), tr("titre, chiffres, chapitres")), ("04", tr("Fond"), tr("fond, territoire, vue")),
          ("05", tr("Publier"), tr("aperçu, export, en ligne"))]
@@ -133,8 +134,7 @@ class PubMapDialog(QDialog):
         body.setSpacing(0)
         body.addWidget(self.build_steps())
         self.stack = QStackedWidget()
-        for build in (self.page_layers, self.page_style, self.page_story, self.page_basemap, self.page_publish):
-            self.stack.addWidget(scroll(build()))
+        self.build_pages()
         body.addWidget(self.stack, 1)
         root.addLayout(body, 1)
         self.step_buttons[0].setChecked(True)
@@ -150,10 +150,15 @@ class PubMapDialog(QDialog):
                 out.append(lyr)
         return out
 
+    def map_layers(self):
+        """Layers PubMap can publish: vector layers and raster layers (files, WMS, WMTS, XYZ), top to bottom."""
+        return [n.layer() for n in self.project.layerTreeRoot().findLayers() if n.layer() is not None and
+                (raster.is_raster(n.layer()) or n.layer().type() == 0 and n.layer().isSpatial())]
+
     def sync_layers(self):
-        for lyr in self.vector_layers():
+        for lyr in self.map_layers():
             if lyr.id() not in self.cfg["layers"]:
-                self.cfg["layers"][lyr.id()] = config.layer_defaults(lyr)
+                self.cfg["layers"][lyr.id()] = config.defaults_for(lyr)
 
     def changed(self, restyle=False):
         if self._loading:
@@ -225,7 +230,7 @@ class PubMapDialog(QDialog):
         QTimer.singleShot(0, relaunch)
 
     def enabled_layers(self):
-        return [lyr for lyr in self.vector_layers() if self.cfg["layers"].get(lyr.id(), {}).get("enabled")]
+        return [lyr for lyr in self.map_layers() if self.cfg["layers"].get(lyr.id(), {}).get("enabled")]
 
     def canvas_bounds(self):
         if not self.iface:
@@ -276,6 +281,14 @@ class PubMapDialog(QDialog):
         self.b_prefs.setCursor(Qt.CursorShape.PointingHandCursor)
         self.b_prefs.clicked.connect(self.open_prefs)
         lay.addWidget(self.b_prefs, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.b_config = QPushButton(tr("Configuration") + "  ▾")
+        self.b_config.setObjectName("ghost")
+        self.b_config.setToolTip(tr("Enregistrer les réglages dans un fichier, ou reprendre ceux d'un fichier"))
+        menu = QMenu(self.b_config)
+        menu.addAction(tr("Enregistrer la configuration…"), self.save_config_file)
+        menu.addAction(tr("Charger une configuration…"), self.load_config_file)
+        self.b_config.setMenu(menu)
+        lay.addWidget(self.b_config)
         b_prev = QPushButton(tr("Aperçu"))
         b_prev.setObjectName("ghost")
         b_prev.clicked.connect(lambda: self.export(preview=True))
@@ -285,6 +298,66 @@ class PubMapDialog(QDialog):
         lay.addWidget(b_prev)
         lay.addWidget(b_exp)
         return h
+
+    # ------------------------------------------------------------------ configuration files
+    def _config_dir(self):
+        return self.cfg["publish"].get("folder") or os.path.dirname(self.project.fileName()) or os.path.expanduser("~")
+
+    def save_config_file(self):
+        name = "pubmap-%s.json" % (self.cfg["publish"].get("name") or "configuration")
+        path, _ = QFileDialog.getSaveFileName(self, tr("Enregistrer la configuration"), os.path.join(self._config_dir(), name),
+                                              tr("Configuration PubMap (*.json)"))
+        if not path:
+            return
+        if not path.lower().endswith(".json"):
+            path += ".json"
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(config.export_config(self.cfg, self.project), f, ensure_ascii=False, indent=1)
+        except OSError as e:
+            QMessageBox.critical(self, "PubMap", tr("Enregistrement impossible :\n%s") % e)
+            return
+        QMessageBox.information(self, "PubMap", tr("Configuration enregistrée :\n%s") % path)
+
+    def load_config_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, tr("Charger une configuration"), self._config_dir(), tr("Configuration PubMap (*.json)"))
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                cfg, found, missing = config.import_config(json.load(f), self.cfg, self.project)
+        except (OSError, ValueError) as e:
+            QMessageBox.critical(self, "PubMap", tr("Chargement impossible :\n%s") % e)
+            return
+        msg = tr("Remplacer les réglages actuels de ce projet par ceux du fichier ?") + "\n\n" + tr("%d couche%s reconnue%s.") % (found, pl(found), pl(found))
+        if missing:
+            msg += "\n" + tr("Absentes de ce projet : %s.") % ", ".join(missing[:8])
+        if (cfg["advanced"].get("html") or cfg["advanced"].get("css") or "").strip():
+            msg += "\n\n⚠ " + tr("Ce fichier contient du code CSS ou HTML libre, qui sera ajouté au site. N'accepte que si tu sais d'où il vient.")
+        if QMessageBox.question(self, "PubMap", msg) == QMessageBox.StandardButton.Yes:
+            self.use_config(cfg)
+
+    def use_config(self, cfg):
+        """Replaces the settings and rebuilds the five steps."""
+        self._save_timer.stop()
+        step = self.stack.currentIndex()
+        self.cfg = cfg
+        self.sync_layers()
+        self.current_layer = self.current_group = None
+        self.current_chapter = -1
+        while self.stack.count():
+            w = self.stack.widget(0)
+            self.stack.removeWidget(w)
+            w.deleteLater()
+        self.build_pages()
+        config.save(self.cfg, self.project)
+        self.apply_style()
+        self.refresh_header()
+        self.go(max(0, step))
+
+    def build_pages(self):
+        for build in (self.page_layers, self.page_style, self.page_story, self.page_basemap, self.page_publish):
+            self.stack.addWidget(scroll(build()))
 
     def refresh_header(self):
         n = len(self.enabled_layers())
@@ -380,13 +453,14 @@ class PubMapDialog(QDialog):
                                    "points intérieurs."), "hint", wrap=True))
         self.pop_title = QComboBox()
         self.pop_title.currentIndexChanged.connect(self.set_popup_title)
-        self.pop_table = QTableWidget(0, 3)
-        self.pop_table.setHorizontalHeaderLabels(["", tr("CHAMP"), tr("LIBELLÉ AFFICHÉ")])
+        self.pop_table = QTableWidget(0, 4)
+        self.pop_table.setHorizontalHeaderLabels(["", tr("CHAMP"), tr("LIBELLÉ AFFICHÉ"), tr("FILTRE")])
         self.pop_table.verticalHeader().setVisible(False)
         self.pop_table.verticalHeader().setDefaultSectionSize(30)
         self.pop_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.pop_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.pop_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.pop_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.pop_table.itemChanged.connect(self.popup_item_changed)
         pop_bulk = row(self._mini(tr("Tous les champs"), lambda: self.popup_current(True)),
                        self._mini(tr("Aucun champ"), lambda: self.popup_current(False)), spacing=6)
@@ -400,6 +474,16 @@ class PubMapDialog(QDialog):
         self.t_diagrams = Toggle()
         self.t_diagrams.toggled.connect(self.set_diagrams)
         self.diag_box = vbox(form([(tr("Diagrammes de QGIS"), self.t_diagrams)]), spacing=4)
+        self.t_cluster = Toggle()
+        self.t_cluster.toggled.connect(lambda v: self.set_cluster("on", v))
+        self.k_radius = QSpinBox()
+        self.k_radius.setRange(10, 120)
+        self.k_radius.setSuffix(" px")
+        self.k_radius.valueChanged.connect(lambda v: self.set_cluster("radius", v))
+        self.k_color = ColorSwatch()
+        self.k_color.colorChanged.connect(lambda c: self.set_cluster("color", c))
+        self.k_more = form([(tr("Distance de regroupement"), row(self.k_radius)), (tr("Couleur des groupes"), row(self.k_color))])
+        self.cluster_box = vbox(form([(tr("Regrouper les points proches"), self.t_cluster)]), self.k_more, spacing=8)
         self.l_simplify = QSpinBox()
         self.l_simplify.setRange(0, 200)
         self.l_simplify.setSuffix(" m")
@@ -421,8 +505,10 @@ class PubMapDialog(QDialog):
 
         self.detail = vbox(
             section(tr("Identité")), form([(tr("Nom affiché"), self.l_name)]),
-            section(tr("Rendu")), self.l_mode, self.l_report, self.prop_box, self.diag_box,
+            section(tr("Rendu")), self.l_mode, self.l_report, self.prop_box, self.diag_box, self.cluster_box,
             section(tr("Fenêtre d'information")), form([(tr("Titre"), self.pop_title)]), pop_bulk, self.pop_table,
+            label(tr("Colonne « Filtre » : le site propose au visiteur de filtrer la couche sur ce champ (valeurs à cocher, "
+                     "nombres ou dates entre deux bornes, texte)."), "hint", wrap=True),
             section(tr("Affichage")),
             form([(tr("Visible à l'ouverture"), self.t_visible), (tr("Dans la liste des couches"), self.t_toggle),
                   (tr("Dans la légende"), self.t_legend), (tr("Étiquettes"), self.l_label),
@@ -437,6 +523,7 @@ class PubMapDialog(QDialog):
         right.addWidget(self.detail_empty)
         right.addWidget(self.detail)
         right.addWidget(self.build_multi())
+        right.addWidget(self.build_raster())
         self.detail_stack = right
         split.addWidget(right, 1)
         lay.addLayout(split, 1)
@@ -490,7 +577,7 @@ class PubMapDialog(QDialog):
 
     # --- tree of layers and groups
     def all_layer_ids(self):
-        return [lyr.id() for lyr in self.vector_layers()]
+        return [lyr.id() for lyr in self.map_layers()]
 
     def _key(self, item):
         kind, _, key = (item.data(0, Qt.ItemDataRole.UserRole) or "|").partition("|")
@@ -521,7 +608,7 @@ class PubMapDialog(QDialog):
 
     def enable_like_qgis(self):
         root = self.project.layerTreeRoot()
-        on = [lyr.id() for lyr in self.vector_layers() if (lambda n: bool(n and n.isVisible()))(root.findLayer(lyr.id()))]
+        on = [lyr.id() for lyr in self.map_layers() if (lambda n: bool(n and n.isVisible()))(root.findLayer(lyr.id()))]
         self.enable_many([x for x in self.all_layer_ids() if x not in on], False)
         self.enable_many(on, True)
 
@@ -637,7 +724,7 @@ class PubMapDialog(QDialog):
         T = self.layer_tree
         T.clear()
         self.layer_toggles, self.layer_items, self.group_items, self.group_layers = {}, {}, {}, {}
-        vec = {lyr.id(): lyr for lyr in self.vector_layers()}
+        vec = {lyr.id(): lyr for lyr in self.map_layers()}
         accent = self.cfg["theme"]["accent"]
         folder_pm = self._folder_pixmap()
 
@@ -682,10 +769,11 @@ class PubMapDialog(QDialog):
                     it.setData(0, Qt.ItemDataRole.UserRole, "L|" + lyr.id())
                     attach(it, parent)
                     lc = self.cfg["layers"][lyr.id()]
-                    kind = symbology.geom_kind(lyr)
-                    res = symbology.translate(lyr, lyr.name()) if lc.get("mode") != "proportional" else None
-                    rtype = (lyr.renderer().type() if lyr.renderer() else "?").replace("singleSymbol", tr("unique")) \
-                        .replace("categorizedSymbol", tr("catégorisé")).replace("graduatedSymbol", tr("gradué")) \
+                    img = raster.is_raster(lyr)
+                    kind = "raster" if img else symbology.geom_kind(lyr)
+                    res = symbology.translate(lyr, lyr.name()) if not img and lc.get("mode") != "proportional" else None
+                    rtype = {"wms": "WMS", "wmts": "WMTS", "xyz": "XYZ"}.get(raster.service(lyr), tr("fichier")) if img else (lyr.renderer().type() if lyr.renderer() else "?").replace("singleSymbol", tr("unique")) \
+                        .replace("pointCluster", tr("points regroupés")).replace("pointDisplacement", tr("points regroupés")).replace("categorizedSymbol", tr("catégorisé")).replace("graduatedSymbol", tr("gradué")) \
                         .replace("RuleRenderer", tr("règles")).replace("nullSymbol", tr("sans symbole"))
                     status = "⚠ %d" % len(res["warnings"]) if res and res["warnings"] else "✓"
                     tog = Toggle(lc.get("enabled", False), accent)
@@ -693,14 +781,14 @@ class PubMapDialog(QDialog):
                     self.layer_toggles[lyr.id()] = tog
                     glyph = QLabel()
                     glyph.setFixedSize(20, 20)
-                    pix = symbol_pixmap(lyr)
+                    pix = None if img else symbol_pixmap(lyr)
                     if pix is not None:
                         glyph.setPixmap(pix)
                     else:
                         glyph.setText(GLYPH[kind])
                     name = ElidedLabel(lyr.name())
                     name.setStyleSheet("font-weight:600;")
-                    meta = label("%s · %s  %s" % ({"point": tr("points"), "line": tr("lignes"), "polygon": tr("polygones")}[kind], rtype, status), "hint")
+                    meta = label("%s · %s  %s" % ({"point": tr("points"), "line": tr("lignes"), "polygon": tr("polygones"), "raster": tr("image")}[kind], rtype, status), "hint")
                     it.setSizeHint(0, QSize(300, 52))
                     T.setItemWidget(it, 0, self._row_widget(tog, glyph, name, meta, 52))
                     self.layer_items[lyr.id()] = it
@@ -744,6 +832,9 @@ class PubMapDialog(QDialog):
             self.detail_stack.setCurrentIndex(0)
             return
         lc = self.lc()
+        if raster.is_raster(lyr):
+            self.select_raster(lyr, lc)
+            return
         self._loading = True
         self.detail_stack.setCurrentIndex(1)
         self.l_name.setText(lc.get("name") or lyr.name())
@@ -774,6 +865,11 @@ class PubMapDialog(QDialog):
             self.pop_table.setItem(r, 0, chk)
             self.pop_table.setItem(r, 1, name)
             self.pop_table.setItem(r, 2, lab)
+            flt = QTableWidgetItem()
+            flt.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+            flt.setCheckState(Checked if p.get("filter") else Unchecked)
+            flt.setToolTip(tr("Le visiteur peut filtrer la couche sur ce champ"))
+            self.pop_table.setItem(r, 3, flt)
         # height fitted to the number of fields (no large gap below 4 rows)
         self.fit_popup_table()
         QTimer.singleShot(0, self.fit_popup_table)  # once the QGIS theme has laid out the headers
@@ -793,6 +889,10 @@ class PubMapDialog(QDialog):
         self.t_legend.setChecked(lc.get("legend", True))
         self.t_download.setChecked(lc.get("download", False))
         self.t_diagrams.setChecked(lc.get("diagrams", True))
+        K = lc.setdefault("cluster", {"on": config.is_grouped(lyr), "radius": 45, "color": None})
+        self.t_cluster.setChecked(bool(K.get("on")))
+        self.k_radius.setValue(int(K.get("radius") or 45))
+        self.k_color.set(K.get("color") or self.cfg["theme"]["accent"])
         self.l_simplify.setValue(int(lc.get("simplify", 0)))
         self.l_opacity.setValue(int(lc.get("opacity", 100)))
         self.l_opacity_lab.setText("%d %%" % int(lc.get("opacity", 100)))
@@ -820,6 +920,9 @@ class PubMapDialog(QDialog):
         self.prop_box.setVisible(prop)
         diag = not prop and diagrams.has_diagrams(lyr)
         self.diag_box.setVisible(diag)
+        heat = lyr.renderer() is not None and lyr.renderer().type() == "heatmapRenderer"
+        self.cluster_box.setVisible(symbology.geom_kind(lyr) == "point" and not prop and not heat and not (diag and lc.get("diagrams", True)))
+        self.k_more.setVisible(bool((lc.get("cluster") or {}).get("on")))
         if prop:
             self.l_report.setText(tr("Cercles proportionnels calculés par PubMap (le style QGIS est ignoré)."))
             return
@@ -843,6 +946,80 @@ class PubMapDialog(QDialog):
             return
         self.lc()[key] = value
         self.changed()
+
+    def set_cluster(self, key, value):
+        if self._loading or not self.lc():
+            return
+        self.lc().setdefault("cluster", {})[key] = value
+        if key == "on":
+            self.k_more.setVisible(value)
+        self.changed()
+
+    # --- raster layers
+    def build_raster(self):
+        """Settings of a raster layer: file, WMS, WMTS or XYZ."""
+        self.i_name = QLineEdit()
+        self.i_name.textEdited.connect(lambda t: self.set_layer("name", t))
+        self.i_source = Segmented([("direct", tr("Service en direct")), ("image", tr("Image figée"))])
+        self.i_source.changed.connect(self.set_raster_source)
+        self.i_report = label("", "hint", wrap=True)
+        self.i_pixels = Segmented([(str(v), "%d px" % v) for v in raster.SIZES])
+        self.i_pixels.changed.connect(lambda v: self.set_layer("pixels", int(v)))
+        self.i_px_box = form([(tr("Plus grand côté de l'image"), self.i_pixels)])
+        self.i_info, self.i_visible, self.i_toggle, self.i_legend = Toggle(), Toggle(), Toggle(), Toggle()
+        for t, key in ((self.i_info, "info"), (self.i_visible, "visible"), (self.i_toggle, "toggle"), (self.i_legend, "legend")):
+            t.toggled.connect(lambda v, k=key: self.set_layer(k, v))
+        self.i_info_box = form([(tr("Interroger au clic"), self.i_info)])
+        self.i_opacity = QSlider(Horizontal)
+        self.i_opacity.setRange(0, 100)
+        self.i_opacity_lab = label("", "muted")
+        self.i_opacity_lab.setFixedWidth(42)
+        self.i_opacity.valueChanged.connect(lambda v: (self.i_opacity_lab.setText("%d %%" % v), self.set_layer("opacity", v)))
+        return vbox(
+            section(tr("Identité")), form([(tr("Nom affiché"), self.i_name)]),
+            section(tr("Rendu")), self.i_source, self.i_report, self.i_px_box, self.i_info_box,
+            section(tr("Affichage")),
+            form([(tr("Visible à l'ouverture"), self.i_visible), (tr("Dans la liste des couches"), self.i_toggle),
+                  (tr("Dans la légende"), self.i_legend), (tr("Opacité"), row(self.i_opacity, self.i_opacity_lab, stretch=False))]),
+            None, spacing=10)
+
+    def select_raster(self, lyr, lc):
+        self._loading = True
+        self.detail_stack.setCurrentIndex(3)
+        self.i_name.setText(lc.get("name") or lyr.name())
+        self.i_source.set(lc.get("source", "direct"))
+        self.i_pixels.set(str(lc.get("pixels", 4096)))
+        for t, key in ((self.i_info, "info"), (self.i_visible, "visible"), (self.i_toggle, "toggle"), (self.i_legend, "legend")):
+            t.setChecked(lc.get(key, True))
+        self.i_opacity.setValue(int(lc.get("opacity", 100)))
+        self.i_opacity_lab.setText("%d %%" % int(lc.get("opacity", 100)))
+        self._loading = False
+        self.update_raster_ui()
+
+    def set_raster_source(self, value):
+        self.set_layer("source", value)
+        if not self._loading:
+            self.update_raster_ui()
+
+    def update_raster_ui(self):
+        lc, lyr = self.lc(), self.project.mapLayer(self.current_layer)
+        spec, why = raster.direct(lyr)
+        live = lc.get("source", "direct") == "direct" and spec is not None
+        if spec is None and lc.get("source") == "direct":
+            lc["source"] = "image"
+            self.i_source.set("image")
+        self.i_source.setEnabled(spec is not None)
+        self.i_px_box.setVisible(not live)
+        self.i_info_box.setVisible(live and raster.service(lyr) == "wms")
+        if live:
+            txt = tr("✓ Le site demande ses images au service %s : toujours à jour, rien à copier.") % raster.service(lyr).upper()
+            if raster.SECRET.search(spec["tiles"][0]):
+                txt += "\n⚠ " + tr("l'adresse contient une clé, visible par tous dans le site publié")
+        else:
+            txt = tr("✓ QGIS dessine la couche dans une image à l'export, avec son style.")
+            if spec is None and raster.service(lyr) is not None:
+                txt += "\n⚠ " + tr("Service en direct impossible : %s.") % why
+        self.i_report.setText(txt)
 
     def set_diagrams(self, on):
         self.set_layer("diagrams", on)
@@ -878,6 +1055,8 @@ class PubMapDialog(QDialog):
             p["show"] = item.checkState() == Checked
         elif item.column() == 2:
             p["label"] = item.text()
+        elif item.column() == 3:
+            p["filter"] = item.checkState() == Checked
         self.changed()
 
     # ------------------------------------------------------------------ 02 Style
@@ -954,6 +1133,11 @@ class PubMapDialog(QDialog):
             self.tool_toggles[key] = t
             pairs.append((text, t))
         controls.addWidget(form(pairs))
+
+        self.s_geo = Segmented(GEOCODERS, self.cfg["tools"].get("geocoder", "aucun"))
+        self.s_geo.changed.connect(lambda v: self.set_tool("geocoder", v))
+        controls.addWidget(form([(tr("Recherche d'adresse"), self.s_geo)]))
+        controls.addWidget(label(tr("L'adresse tapée par le visiteur est envoyée au service choisi : IGN (France) ou OpenStreetMap (monde)."), "hint", wrap=True))
 
         controls.addWidget(section(tr("Outils avancés")))
         self.adv_master = Toggle(True, T["accent"])
@@ -1366,6 +1550,9 @@ class PubMapDialog(QDialog):
         self.v_min.valueChanged.connect(lambda v: self.set_view("minZoom", v))
         self.v_max.valueChanged.connect(lambda v: self.set_view("maxZoom", v))
 
+        self.v_lock = Toggle(Vw.get("restrict", False), self.cfg["theme"]["accent"])
+        self.v_lock.toggled.connect(lambda v: self.set_view("restrict", v))
+
         for it in (section(tr("Fonds de carte")),
                    label(tr("Coche un ou plusieurs fonds : avec plusieurs, le site propose un sélecteur de fond."), "hint"), gw,
                    form([(tr("Fond à l'ouverture"), self.b_default), (tr("Masquer les textes du fond"), self.b_hide), (tr("Niveaux de gris (images)"), self.b_grey),
@@ -1379,7 +1566,8 @@ class PubMapDialog(QDialog):
                          (tr("Voile extérieur"), row(self.t_mask, self.t_mask_lab, stretch=False))]),
                    label(tr("Toutes les entités de la couche sont fusionnées en un seul contour."), "hint"),
                    section(tr("Vue initiale")), self.v_source,
-                   form([(tr("Zoom minimal"), self.v_min), (tr("Zoom maximal"), self.v_max)]),
+                   form([(tr("Zoom minimal"), self.v_min), (tr("Zoom maximal"), self.v_max),
+                         (tr("Bloquer la carte sur cette emprise"), self.v_lock)]),
                    label(tr("« Canevas QGIS » reprend l'emprise visible dans QGIS au moment de l'export."), "hint")):
             lay.addWidget(it)
         lay.addStretch(1)

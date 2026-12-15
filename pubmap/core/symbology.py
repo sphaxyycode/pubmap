@@ -926,7 +926,8 @@ def translate(layer, display_name):
 
     rtype = r.type() if r else "nullSymbol"
     if rtype in ("pointCluster", "pointDisplacement") and r.embeddedRenderer():
-        T.warn(tr("regroupement de points (%s) non reproduit : points affichés individuellement") % rtype)
+        if rtype == "pointDisplacement":
+            T.warn(tr("points écartés autour de leur position : regroupés dans le site"))
         r = r.embeddedRenderer()
         rtype = r.type()
     elif rtype == "invertedPolygonRenderer" and r.embeddedRenderer():
@@ -1058,8 +1059,8 @@ def render_overlay(layer, max_px=2048):
 
     Returns (QImage, [[lon, lat] × 4 corners: top-left, top-right, bottom-right, bottom-left]) or None.
     """
-    from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsMapRendererSequentialJob,
-                           QgsMapSettings, QgsProject)
+    from qgis.core import QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsProject
+    from .raster import render_mercator
     clone = layer.clone()
     r = clone.renderer()
     if r is None:
@@ -1069,30 +1070,10 @@ def render_overlay(layer, max_px=2048):
             if type(sl).__name__ not in GRADIENTS:
                 sl.setEnabled(False)
     merc = QgsCoordinateReferenceSystem("EPSG:3857")
-    wgs = QgsCoordinateReferenceSystem("EPSG:4326")
     ext = QgsCoordinateTransform(layer.crs(), merc, QgsProject.instance()).transformBoundingBox(layer.extent())
     if ext.isEmpty():
         return None
     ext.grow(max(ext.width(), ext.height()) * 0.01)
-    k = max_px / max(ext.width(), ext.height())
-    w, h = max(2, int(ext.width() * k)), max(2, int(ext.height() * k))
-    ms = QgsMapSettings()
-    ms.setLayers([clone])
-    ms.setDestinationCrs(merc)
-    ms.setExtent(ext)
-    ms.setOutputSize(QSize(w, h))
-    ms.setBackgroundColor(QColor(0, 0, 0, 0))
-    ms.setOutputDpi(96)
-    job = QgsMapRendererSequentialJob(ms)
-    job.start()
-    job.waitForFinished()
-    img = job.renderedImage()
-    ext = ms.visibleExtent()  # extent actually rendered (adjusted to the width/height ratio)
-    ct = QgsCoordinateTransform(merc, wgs, QgsProject.instance())
-    corners = []
-    for x, y in ((ext.xMinimum(), ext.yMaximum()), (ext.xMaximum(), ext.yMaximum()),
-                 (ext.xMaximum(), ext.yMinimum()), (ext.xMinimum(), ext.yMinimum())):
-        pt = ct.transform(QgsPointXY(x, y))
-        corners.append([round(pt.x(), 7), round(pt.y(), 7)])
+    img, corners = render_mercator(clone, ext, max_px)
     del clone
     return img, corners

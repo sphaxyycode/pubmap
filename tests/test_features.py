@@ -68,5 +68,63 @@ assert props[0]["_d"] == [1, 3] and abs(props[0]["_dw"] - 96) < 0.5, props[0]
 assert "_d" not in props[1] and props[2]["_d"] == [2, 0] and props[2]["nom"] == "Côte", props
 assert len(res["warnings"]) == 1 and site["layout"]["toggles"] == "legende", res["warnings"]
 assert site["projectUrl"].startswith("https://github.com/")
-print("OK: accents, default basemap, diagrams, legend switches")
+
+# Filters, clusters, raster layers, extent lock
+from qgis.core import QgsCoordinateReferenceSystem, QgsRasterLayer  # noqa: E402
+
+from pubmap.core import raster  # noqa: E402
+
+lc["diagrams"] = False
+lc["cluster"] = {"on": True, "radius": 30, "color": "#123456"}
+lc["popup"]["fields"] = [{"name": "nom", "label": "Nom", "filter": True}, {"name": "a", "label": "A"}]
+cfg["view"].update(source="couches", restrict=True)
+cfg["tools"]["geocoder"] = "ban"
+with tempfile.TemporaryDirectory() as tmp:
+    from osgeo import gdal
+    tif = os.path.join(tmp, "r.tif")
+    d = gdal.GetDriverByName("GTiff").Create(tif, 20, 20, 1, gdal.GDT_Byte)
+    d.SetGeoTransform((0, 0.1, 0, 46, 0, -0.1))
+    d.SetProjection(QgsCoordinateReferenceSystem("EPSG:4326").toWkt())
+    d.GetRasterBand(1).Fill(120)
+    d = None
+    ras = QgsRasterLayer(tif, "Relief")
+    p.addMapLayer(ras)
+    rc = cfg["layers"][ras.id()] = config.defaults_for(ras)
+    assert rc["source"] == "image"
+    rc["enabled"] = True
+    builder.build(cfg, os.path.join(tmp, "site"), p, log=lambda m: None)
+    with open(os.path.join(tmp, "site", "config.json"), encoding="utf-8") as fh:
+        site = json.load(fh)
+    by = {x["name"]: x for x in site["layers"]}
+    assert by["Forêts"]["cluster"] == {"radius": 30, "color": "#123456", "maxZoom": 16}
+    assert by["Forêts"]["filters"] == [{"name": "nom", "label": "Nom"}]
+    img = by["Relief"]["raster"]
+    assert os.path.getsize(os.path.join(tmp, "site", img["url"])) > 0 and abs(img["coordinates"][0][0]) < 0.05, img
+    assert site["view"]["restrict"] and site["tools"]["geocoder"] == "ban"
+
+    # Web services (nothing is requested here)
+    wms = QgsRasterLayer("crs=EPSG:3857&format=image/png&layers=L1&layers=L2&styles&styles&url=https://example.org/wms?map%3Da", "W", "wms")
+    spec, why = raster.direct(wms)
+    assert "map=a&SERVICE=WMS" in spec["tiles"][0] and "LAYERS=L1%2CL2" in spec["tiles"][0] and len(spec["legend"]) == 2, spec
+    secret = QgsRasterLayer("type=xyz&username=u&password=p&url=https://example.org/%7Bz%7D/%7Bx%7D/%7By%7D.png", "X", "wms")
+    assert raster.direct(secret)[0] is None  # credentials are never published
+
+    # Configuration file: same project, then another project where only the name matches
+    data = json.loads(json.dumps(config.export_config(cfg, p)))
+    assert "folder" not in data["config"]["publish"]
+    again, found, missing = config.import_config(data, cfg, p)
+    assert found == 2 and not missing and json.loads(json.dumps(again)) == json.loads(json.dumps(cfg))
+    other = QgsVectorLayer("Point?crs=EPSG:4326&field=nom:string", "Forêts", "memory")
+    p.clear()
+    p.addMapLayer(other)
+    again, found, missing = config.import_config(data, cfg, p)
+    assert found == 1 and missing == ["Relief"] and again["layers"][other.id()]["cluster"]["radius"] == 30
+    for bad in ([], {"type": "x"}, {"type": config.FILE_KIND, "version": 99, "config": {}}):
+        try:
+            config.import_config(bad, cfg, p)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    config.import_config({"type": config.FILE_KIND, "version": 2, "config": {"story": "no", "layers": [], "theme": {"accent": 3}}}, cfg, p)
+print("OK: accents, default basemap, diagrams, legend switches, filters, clusters, rasters, configuration files")
 app.exitQgis()

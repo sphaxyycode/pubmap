@@ -47,6 +47,7 @@ PRESETS = {
 LAYOUTS = [("gauche", tr("Gauche")), ("droite", tr("Droite")), ("flottant", tr("Flottant")), ("bas", tr("Bas")), ("minimal", tr("Minimal"))]
 TOGGLES = [("separe", tr("Liste à part")), ("legende", tr("Dans la légende"))]
 MOBILE = [("tiroir", tr("Tiroir")), ("pile", tr("Empilé"))]
+GEOCODERS = [("aucun", tr("Aucune")), ("ban", tr("France (IGN)")), ("osm", tr("Monde (OSM)"))]
 STORY_MODES = [("onglets", tr("Onglets")), ("defilement", tr("Défilement")), ("aucun", tr("Aucun"))]
 SHADOWS = [("aucune", tr("Aucune")), ("douce", tr("Douce")), ("forte", tr("Forte"))]
 
@@ -61,7 +62,7 @@ def default_config():
         "layout": {"panel": "gauche", "width": 380, "mobile": "tiroir", "folders": True, "toggles": "separe"},
         "groups": {},          # QGIS group path ("A / B") -> settings
         "tools": {"fullscreen": True, "geolocate": False, "search": True, "scale": True, "home": True,
-                  "hover": False, "compass": False, "cooperative": False, "measure": True, "table": True,
+                  "geocoder": "aucun", "hover": False, "compass": False, "cooperative": False, "measure": True, "table": True,
                   "share": True, "png": True, "print": False, "coords": False, "bookmarks": True, "minimap": False,
                   "globe": False, "advanced": True, "advancedFolded": True},
         "story": {
@@ -70,7 +71,7 @@ def default_config():
         },
         "basemap": {"id": "ofm-positron", "hideLabels": False, "opacity": 1.0, "grey": False},
         "territory": {"layer": None, "outline": "#1d2321", "width": 2.0, "mask": 0.6},
-        "view": {"source": "canevas", "bounds": None, "minZoom": 3, "maxZoom": 18},
+        "view": {"source": "canevas", "bounds": None, "minZoom": 3, "maxZoom": 18, "restrict": False},
         "publish": {"folder": "", "name": "ma-carte", "precision": 5},
         "advanced": {"css": "", "html": ""},
     }
@@ -103,7 +104,28 @@ def layer_defaults(layer):
         "popup": {"title": title, "fields": popup},
         "label": label_field, "visible": True, "toggle": True, "legend": True, "simplify": 0,
         "opacity": 100, "minzoom": None, "maxzoom": None, "download": False, "diagrams": True,
+        "cluster": {"on": is_grouped(layer), "radius": 45, "color": None},
     }
+
+
+def is_grouped(layer):
+    """Layer whose points are already grouped in QGIS (cluster or displacement renderer)."""
+    return layer.renderer() is not None and layer.renderer().type() in ("pointCluster", "pointDisplacement")
+
+
+def raster_defaults(layer):
+    """Initial settings of a raster layer: the service itself when the browser can use it, else an image."""
+    from .raster import direct
+    return {
+        "enabled": False, "raster": True, "name": layer.name(), "mode": "qgis", "prop": {},
+        "popup": {"title": None, "fields": []}, "label": None, "visible": True, "toggle": True, "legend": True,
+        "opacity": 100, "minzoom": None, "maxzoom": None, "download": False, "simplify": 0,
+        "source": "direct" if direct(layer)[0] else "image", "pixels": 4096, "info": True,
+    }
+
+
+def defaults_for(layer):
+    return raster_defaults(layer) if layer.type() == 1 else layer_defaults(layer)
 
 
 def group_path(node):
@@ -167,6 +189,88 @@ def load(project=None):
 def save(cfg, project=None):
     project = project or QgsProject.instance()
     project.writeEntry(SCOPE, KEY, json.dumps(cfg, ensure_ascii=False))
+
+
+# ------------------------------------------------------------------ configuration files
+FILE_KIND = "pubmap-configuration"
+
+
+def export_config(cfg, project=None):
+    """Configuration as a portable file: layers are described by name, the local folder is left out."""
+    project = project or QgsProject.instance()
+    out = copy.deepcopy(cfg)
+    out["publish"].pop("folder", None)
+    names = {}
+    for lid in cfg["layers"]:
+        lyr = project.mapLayer(lid)
+        if lyr is None:
+            out["layers"].pop(lid)  # layer removed from the project since
+        else:
+            names[lid] = lyr.name()
+    return {"type": FILE_KIND, "version": VERSION, "layerNames": names, "config": out}
+
+
+def _same_shape(base, extra):
+    """Keeps from `extra` only what has the type expected by `base` (a damaged file cannot break the workshop)."""
+    out = {}
+    for k, v in extra.items():
+        ref = base.get(k)
+        if isinstance(ref, dict) and ref:
+            if isinstance(v, dict):
+                out[k] = _same_shape(ref, v)
+        elif ref is None or isinstance(ref, dict) and isinstance(v, dict) or isinstance(v, type(ref)) and not isinstance(v, dict) \
+                or isinstance(ref, (int, float)) and isinstance(v, (int, float)):
+            out[k] = v
+    return out
+
+
+def import_config(data, current, project=None):
+    """Configuration read from a file -> (configuration for this project, number of layers found, missing names).
+
+    Layers are matched by identifier, then by name. Raises ValueError if the file is not a PubMap configuration."""
+    project = project or QgsProject.instance()
+    if not isinstance(data, dict) or data.get("type") != FILE_KIND or not isinstance(data.get("config"), dict):
+        raise ValueError(tr("ce fichier n'est pas une configuration PubMap"))
+    if not isinstance(data.get("version"), int) or data["version"] > VERSION:
+        raise ValueError(tr("ce fichier vient d'une version plus récente de PubMap"))
+    src, base = data["config"], default_config()
+    cfg = _merge(default_config(), _same_shape({k: v for k, v in base.items() if k not in ("layers", "groups", "version")}, src))
+    for k in ("fontTitle", "fontBody"):
+        if cfg["theme"][k] not in FONTS:
+            cfg["theme"][k] = base["theme"][k]
+    cfg["publish"]["folder"] = current["publish"].get("folder", "")
+    if isinstance(src.get("groups"), dict):
+        cfg["groups"] = {k: v for k, v in src["groups"].items() if isinstance(v, dict)}
+    here = {n.layerId(): n.layer() for n in project.layerTreeRoot().findLayers() if n.layer() is not None and n.layer().type() in (0, 1)}
+    names, ids, missing = data.get("layerNames") or {}, {}, []
+    stored = {k: v for k, v in (src.get("layers") or {}).items() if isinstance(v, dict)}
+    for lid in stored:
+        if lid in here:
+            ids[lid] = lid
+    for lid in stored:
+        if lid not in ids:
+            match = next((x for x, lyr in here.items() if x not in ids.values() and lyr.name() == names.get(lid)), None)
+            if match:
+                ids[lid] = match
+            elif stored[lid].get("enabled"):
+                missing.append(names.get(lid) or stored[lid].get("name") or lid)
+    for old, new in ids.items():
+        ref = defaults_for(here[new])
+        lc = _merge(copy.deepcopy(ref), _same_shape(ref, stored[old]))
+        lc["popup"]["fields"] = [p for p in lc["popup"]["fields"] if isinstance(p, dict) and isinstance(p.get("name"), str)]
+        cfg["layers"][new] = lc
+    cfg["territory"]["layer"] = ids.get(cfg["territory"].get("layer"))
+    story = cfg["story"]
+    story["figures"] = [{"value": str(f.get("value", "")), "label": str(f.get("label", ""))} for f in story["figures"] if isinstance(f, dict)][:4]
+    chapters = []
+    for ch in story["chapters"]:
+        if isinstance(ch, dict):
+            b, lay = ch.get("bounds"), ch.get("layers")
+            chapters.append({"title": str(ch.get("title", "")), "text": str(ch.get("text", "")),
+                             "bounds": b if isinstance(b, list) and len(b) == 4 and all(isinstance(v, (int, float)) for v in b) else None,
+                             "layers": [ids[x] for x in lay if x in ids] if isinstance(lay, list) else None})
+    story["chapters"] = chapters
+    return cfg, len(ids), missing
 
 
 def apply_preset(cfg, name):

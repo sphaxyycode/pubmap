@@ -27,8 +27,16 @@ const EN = {
   'Mesurer une distance': 'Measure a distance', 'Mesurer une surface': 'Measure an area', 'Table attributaire': 'Attribute table',
   'Enregistrer la carte en image (PNG)': 'Save the map as an image (PNG)', 'Imprimer': 'Print',
   'Partager ou intégrer la carte': 'Share or embed the map',
-  'Cliquez pour placer les points ; double-clic pour finir.': 'Click to place points; double-click to finish.',
-  'Cliquez les sommets de la surface ; double-clic pour finir.': 'Click the corners of the area; double-click to finish.',
+  'Cliquez pour placer les points.': 'Click to place points.',
+  'Cliquez les sommets de la surface.': 'Click the corners of the area.',
+  'Clic droit ou double-clic pour terminer.': 'Right-click or double-click to finish.', 'Terminer': 'Finish',
+  'Effacer cette mesure': 'Remove this measurement', 'Effacer les mesures et fermer': 'Clear the measurements and close',
+  'Filtres': 'Filters', 'Réinitialiser': 'Reset', 'contient…': 'contains…', 'de': 'from', 'à': 'to', 'minimum': 'minimum', 'maximum': 'maximum',
+  'Rechercher ou saisir une adresse…': 'Search or type an address…', 'Rechercher une adresse…': 'Search an address…',
+  'Chercher cette adresse': 'Look up this address', 'Entrée pour lancer la recherche': 'Press Enter to search',
+  'Aucune adresse trouvée': 'No address found', 'Service d’adresses indisponible': 'Address service unavailable',
+  'Ce lieu est hors de la zone de la carte': 'This place is outside the area of the map',
+  'entités regroupées : cliquez pour zoomer': 'grouped features: click to zoom in', 'Interrogation de la couche…': 'Querying the layer…',
   'périmètre': 'perimeter', 'Fermer': 'Close', 'Carte': 'Map', 'Partager cette vue': 'Share this view',
   'Intégrer dans une page': 'Embed in a page', 'Copier': 'Copy', 'Copié ✓': 'Copied ✓', 'Partager…': 'Share…',
   'Couche': 'Layer', 'Filtrer les lignes…': 'Filter rows…', 'Filtrer les lignes': 'Filter rows', 'Seulement la vue': 'Only this view',
@@ -250,7 +258,7 @@ class ButtonsControl {   // group of tool buttons
         const on = this.el.classList.contains('replie');
         sync(on);
         try { localStorage.setItem(key, on ? '1' : '0'); } catch { /* storage unavailable */ }
-        if (!on) { measure.stop(); document.querySelector('.pm-partage')?.remove(); }
+        if (!on) { measure.pause(); document.querySelector('.pm-partage')?.remove(); }
       });
       this.el.append(tg);
       sync(open);
@@ -273,7 +281,8 @@ class ButtonsControl {   // group of tool buttons
 
 // Controls on the side opposite the panel
 const cote = L.panel === 'droite' ? 'left' : 'right';
-const search = TL.search ? new SearchControl() : null;
+const GEOCODER = ['ban', 'osm'].includes(TL.geocoder) ? TL.geocoder : null;
+const search = TL.search || GEOCODER ? new SearchControl() : null;
 if (search) map.addControl(search, `top-${cote}`);
 map.addControl(new maplibregl.NavigationControl({ showCompass: !!TL.compass, visualizePitch: false }), `top-${cote}`);
 if (TL.home) map.addControl(new HomeControl(), `top-${cote}`);
@@ -368,7 +377,7 @@ const interactive = [];
 // Images (icons, patterns) drawn by QGIS at export; added again after a basemap change
 const IMGS = {};
 const putImage = (n) => { if (IMGS[n] && !map.hasImage(n)) map.addImage(n, IMGS[n].data, { pixelRatio: IMGS[n].ratio }); };
-map.setMissingStyleImageResolver((id) => (id.startsWith('dia|') ? putDiagram(id) : putImage(id)));   // (also after a basemap change)
+map.setMissingStyleImageResolver((id) => (id.startsWith('dia|') ? putDiagram(id) : id.startsWith('grp|') ? putCluster(id) : putImage(id)));   // (also after a basemap change)
 async function loadImages() {
   await Promise.all(Object.entries(cfg.images || {}).map(async ([n, im]) => {
     try { IMGS[n] = { data: (await map.loadImage(im.url)).data, ratio: im.ratio }; putImage(n); } catch (err) { console.error('[PubMap] image', n, err); }
@@ -456,6 +465,7 @@ function addDiagrams(c, data) {
   });
   if (!pts.length) return;
   map.addSource(`dia-${c.id}`, { type: 'geojson', data: { type: 'FeatureCollection', features: pts } });
+  REDRAW[c.id].push((test) => map.getSource(`dia-${c.id}`).setData({ type: 'FeatureCollection', features: pts.filter(test) }));
   const mpp = 78271.517 * Math.max(Math.cos((d.lat * Math.PI) / 180), 0.05);
   // one stop per zoom level: MapLibre caps the size of an icon at each stop
   const size = (z) => ['*', ['get', '_dm'], 2 ** z / (mpp * GEO)];
@@ -471,6 +481,146 @@ function addDiagrams(c, data) {
   ids[c.id].push(lid);
   interactive.unshift(lid);
 }
+// ---------------------------------------------------------------- clusters: nearby points grouped in a numbered circle
+const CLUSTERS = {};     // MapLibre layer id -> layer
+function putCluster(name) {
+  const [, id, n] = name.split('|');
+  if (map.hasImage(name)) return;
+  const col = byId[id].cluster.color, count = +n, ratio = 2;
+  const r = Math.min(30, 13 + 4.5 * Math.log10(count)), size = 2 * (r + 5);
+  const c = document.createElement('canvas');
+  c.width = c.height = Math.ceil(size * ratio);
+  const g = c.getContext('2d');
+  g.scale(ratio, ratio);
+  const disc = (rad, a) => { g.globalAlpha = a; g.beginPath(); g.arc(size / 2, size / 2, rad, 0, 2 * Math.PI); g.fillStyle = col; g.fill(); };
+  disc(r + 4, 0.28); disc(r, 1);
+  g.fillStyle = luminance(col) > 0.4 ? '#111' : '#fff';
+  g.font = `600 ${count > 999 ? 11 : 12.5}px ${getComputedStyle(document.documentElement).getPropertyValue('--font-body')}`;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(count < 1000 ? n : new Intl.NumberFormat(LANG, { notation: 'compact', maximumFractionDigits: 1 }).format(count), size / 2, size / 2 + 0.5);
+  map.addImage(name, g.getImageData(0, 0, c.width, c.height), { pixelRatio: ratio });
+}
+function addClusters(c) {
+  const lid = `${c.id}-groupes`;
+  add({ id: lid, type: 'symbol', source: `src-${c.id}`, filter: ['has', 'point_count'], ...zoomRange(c),
+    layout: { visibility: c.visible ? 'visible' : 'none', 'icon-image': ['concat', `grp|${c.id}|`, ['to-string', ['get', 'point_count']]],
+      'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'point_count'] },
+    paint: fade('symbol', {}, c.opacity) });
+  ids[c.id].push(lid);
+  CLUSTERS[lid] = c;
+}
+function clusterAt(point) {
+  const layers = Object.keys(CLUSTERS).filter((l) => map.getLayer(l));
+  const f = layers.length ? map.queryRenderedFeatures(point, { layers })[0] : null;
+  return f ? { f, c: CLUSTERS[f.layer.id] } : null;
+}
+async function openCluster({ f, c }, lngLat) {
+  const src = map.getSource(`src-${c.id}`), id = f.properties.cluster_id;
+  const zoom = await src.getClusterExpansionZoom(id);
+  if (zoom <= c.cluster.maxZoom) { map.easeTo({ center: f.geometry.coordinates, zoom: zoom + 0.2, duration: REDUIT ? 0 : 600 }); return; }
+  const leaves = await src.getClusterLeaves(id, 12, 0);   // points at the same place: page through them
+  openPopup(c, leaves[0].properties, lngLat, leaves.map((x) => ({ c, props: x.properties })));
+}
+
+// ---------------------------------------------------------------- filters chosen by the visitor
+const FILTERS = {};      // layer id -> { field: { values } | { min, max } | { text } }
+const REDRAW = {};       // layer id -> functions handing the kept features to the sources
+const passes = (c, p) => Object.entries(FILTERS[c.id] || {}).every(([k, x]) => {
+  let v = p[k];
+  if (v == null || v === '') return false;
+  if (x.values) return x.values.has(String(v));
+  if (x.text) return norm(v).includes(x.text);
+  if (x.date) v = String(v).slice(0, 10);
+  return (x.min == null || v >= x.min) && (x.max == null || v <= x.max);
+});
+function refilter(c) {
+  const on = Object.keys(FILTERS[c.id] || {}).length > 0;
+  (REDRAW[c.id] || []).forEach((fn) => fn((f) => !on || passes(c, f.properties)));
+  (markers[c.id] || []).forEach((m) => { m._off = on && !passes(c, m._p); });
+  if (c.overlay) map.setLayoutProperty(`${c.id}-degrade`, 'visibility', visible[c.id] && !on ? 'visible' : 'none');
+  map.once('idle', declutter);
+  window.dispatchEvent(new Event('pm-filtre'));
+}
+function buildFilters() {
+  const box = $('#pm-filtres');
+  const layers = cfg.layers.filter((c) => c.filters?.length);
+  if (!layers.length) return;
+  const kinds = {};
+  box.innerHTML = `<h3 class="pm-liste-titre">${t('Filtres')}</h3>` + layers.map((c) => {
+    const feats = DATAS[cfg.layers.indexOf(c)].features;
+    const fields = c.filters.map((x, i) => {
+      const counts = new Map();
+      feats.forEach((f) => { const v = f.properties[x.name]; if (v != null && v !== '') counts.set(v, (counts.get(v) || 0) + 1); });
+      const vals = [...counts.keys()];
+      if (vals.length < 2) return '';
+      const num = vals.every((v) => typeof v === 'number'), date = !num && vals.every((v) => /^\d{4}-\d\d-\d\d/.test(v));
+      const kind = (num || date) && vals.length > 10 ? (num ? 'nombre' : 'date') : vals.length <= 60 ? 'valeurs' : 'texte';
+      kinds[`${c.id}/${i}`] = { name: x.name, kind, vals };
+      const attr = `data-c="${c.id}" data-i="${i}"`;
+      let body;
+      if (kind === 'valeurs') {
+        vals.sort((a, b) => (num ? a - b : String(a).localeCompare(String(b), LANG, { numeric: true })));
+        body = `<div class="pm-puces">${vals.map((v, k) => `<button type="button" ${attr} data-v="${k}" aria-pressed="false">${esc(typeof v === 'boolean' ? t(v ? 'oui' : 'non') : num ? cellHTML(v) : v)}<small>${fmt.format(counts.get(v))}</small></button>`).join('')}</div>`;
+      } else if (kind === 'texte') {
+        body = `<input type="search" ${attr} data-b="text" placeholder="${t('contient…')}" aria-label="${esc(x.label)}">`;
+      } else {
+        const ends = num ? [vals.reduce((a, b) => Math.min(a, b)), vals.reduce((a, b) => Math.max(a, b))] : [...vals.map((v) => v.slice(0, 10))].sort().filter((_, k, a) => !k || k === a.length - 1);
+        const fld = (b, e, lab) => `<label>${t(lab)} <input type="${num ? 'number' : 'date'}" step="any" ${attr} data-b="${b}" ${num ? `placeholder="${esc(e)}"` : `min="${ends[0]}" max="${ends[1]}"`} aria-label="${esc(x.label)} : ${t(b === 'min' ? 'minimum' : 'maximum')}"></label>`;
+        body = `<div class="pm-bornes">${fld('min', ends[0], 'de')}${fld('max', ends[1], 'à')}</div>`;
+      }
+      return `<div class="pm-filtre-champ"><span>${esc(x.label)}</span>${body}</div>`;
+    }).join('');
+    return fields && `<div class="pm-filtre" data-l="${c.id}"><div class="pm-filtre-tete"><b>${esc(c.name)}</b><em></em><button type="button" class="pm-filtre-raz" hidden>${t('Réinitialiser')}</button></div>${fields}</div>`;
+  }).join('');
+  if (!box.querySelector('.pm-filtre')) { box.innerHTML = ''; return; }   // nothing worth filtering
+  const status = (c) => {
+    const el = box.querySelector(`.pm-filtre[data-l="${c.id}"]`), feats = DATAS[cfg.layers.indexOf(c)].features;
+    const on = Object.keys(FILTERS[c.id] || {}).length > 0;
+    el.querySelector('em').textContent = on ? `${fmt.format(feats.filter((f) => passes(c, f.properties)).length)} / ${fmt.format(feats.length)}` : '';
+    el.querySelector('.pm-filtre-raz').hidden = !on;
+  };
+  let wait = null;
+  const apply = (c, ms = 0) => { clearTimeout(wait); wait = setTimeout(() => { refilter(c); status(c); }, ms); };
+  const rule = (el) => {
+    const c = byId[el.dataset.c], k = kinds[`${el.dataset.c}/${el.dataset.i}`];
+    return { c, k, F: (FILTERS[c.id] ||= {}) };
+  };
+  box.addEventListener('click', (e) => {
+    const raz = e.target.closest('.pm-filtre-raz');
+    if (raz) {
+      const el = raz.closest('.pm-filtre');
+      delete FILTERS[el.dataset.l];
+      el.querySelectorAll('input').forEach((x) => { x.value = ''; });
+      el.querySelectorAll('[aria-pressed]').forEach((x) => x.setAttribute('aria-pressed', 'false'));
+      apply(byId[el.dataset.l]);
+      return;
+    }
+    const b = e.target.closest('.pm-puces button');
+    if (!b) return;
+    const { c, k, F } = rule(b);
+    const on = b.getAttribute('aria-pressed') !== 'true';
+    b.setAttribute('aria-pressed', String(on));
+    const set = F[k.name]?.values || new Set(), v = String(k.vals[+b.dataset.v]);
+    if (on) set.add(v); else set.delete(v);
+    if (set.size) F[k.name] = { values: set }; else delete F[k.name];
+    apply(c);
+  });
+  box.addEventListener('input', (e) => {
+    const el = e.target;
+    if (!el.dataset.b) return;
+    const { c, k, F } = rule(el);
+    if (el.dataset.b === 'text') {
+      const q = norm(el.value.trim());
+      if (q) F[k.name] = { text: q }; else delete F[k.name];
+    } else {
+      const cur = { ...F[k.name], date: k.kind === 'date' };
+      cur[el.dataset.b] = el.value === '' ? null : k.kind === 'date' ? el.value : +el.value;
+      if (cur.min == null && cur.max == null) delete F[k.name]; else F[k.name] = cur;
+    }
+    apply(c, 180);
+  });
+}
+
 // Features under the pointer; a diagram stands for the feature it describes
 function under(point) {
   return map.queryRenderedFeatures(point, { layers: interactive.filter((l) => map.getLayer(l)) })
@@ -516,8 +666,8 @@ map.once('style.load', () => {
 map.on('load', async () => {
   await loadImages();
   const failed = [];
-  const datas = await Promise.all(cfg.layers.map((c) => fetch(c.file)
-    .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  const datas = await Promise.all(cfg.layers.map((c) => (c.raster ? Promise.resolve({ type: 'FeatureCollection', features: [] }) : fetch(c.file))
+    .then((r) => { if (c.raster) return r; if (!r.ok) throw new Error(r.status); return r.json(); })
     .catch((err) => { console.error('[PubMap]', c.file, err); failed.push(c.name); return { type: 'FeatureCollection', features: [] }; })));
   DATAS = datas;
   document.getElementById('pm-chargement')?.remove();
@@ -564,9 +714,16 @@ map.on('load', async () => {
   // Data: config.json lists it top to bottom; MapLibre stacks bottom to top
   [...cfg.layers].reverse().forEach((c) => {
     const data = datas[cfg.layers.indexOf(c)];
-    map.addSource(`src-${c.id}`, { type: 'geojson', data, generateId: true });
     ids[c.id] = [];
     visible[c.id] = c.visible;
+    if (c.raster) { addRaster(c); return; }
+    data.features.forEach((f, i) => { f.id = i; });   // stable ids: they survive the visitor's filters
+    const K = c.cluster;
+    const keep = (fc, test) => ({ type: 'FeatureCollection', features: fc.features.filter(test) });
+    map.addSource(`src-${c.id}`, { type: 'geojson', data,
+      ...(K ? { cluster: true, clusterRadius: K.radius, clusterMaxZoom: K.maxZoom, ...(c.filter ? { filter: c.filter } : {}) } : {}) });
+    REDRAW[c.id] = [(test) => map.getSource(`src-${c.id}`).setData(keep(data, test))];
+    const alone = K ? ['!', ['has', 'point_count']] : null;
     if (c.overlay) {  // gradients painted by QGIS, placed under the layer
       map.addSource(`ov-${c.id}`, { type: 'image', url: c.overlay.url, coordinates: c.overlay.coordinates });
       add({ id: `${c.id}-degrade`, type: 'raster', source: `ov-${c.id}`, ...zoomRange(c),
@@ -574,13 +731,16 @@ map.on('load', async () => {
         layout: { visibility: c.visible ? 'visible' : 'none' } });
       ids[c.id].push(`${c.id}-degrade`);
     }
-    if (c.parts.some((p) => p.ends)) map.addSource(`bouts-${c.id}`, { type: 'geojson', data: lineEnds(data) });
+    if (c.parts.some((p) => p.ends)) {
+      map.addSource(`bouts-${c.id}`, { type: 'geojson', data: lineEnds(data) });
+      REDRAW[c.id].push((test) => map.getSource(`bouts-${c.id}`).setData(lineEnds(keep(data, test))));
+    }
     c.parts.forEach((p, i) => {
       const lid = `${c.id}-${i}`;
       const def = { id: lid, type: p.type, source: p.ends ? `bouts-${c.id}` : `src-${c.id}`,
         paint: fade(p.type, p.paint || {}, c.opacity), ...zoomRange(c),
         layout: { ...(p.layout || {}), visibility: c.visible ? 'visible' : 'none' } };
-      const f = [c.filter, p.filter, p.ends && ['in', ['get', '_bout'], ['literal', p.ends]]].filter((x) => x);
+      const f = [alone, c.filter, p.filter, p.ends && ['in', ['get', '_bout'], ['literal', p.ends]]].filter((x) => x);
       if (f.length) def.filter = f.length > 1 ? ['all', ...f] : f[0];
       if (p.type === 'line' && !def.layout['line-join']) def.layout['line-join'] = 'round';
       add(def);
@@ -599,7 +759,7 @@ map.on('load', async () => {
       const plus1 = (v) => (Array.isArray(v) && v[0] === 'interpolate'
         ? [...v.slice(0, 3), ...v.slice(3).map((x, i) => (i % 2 ? plus1(x) : x))] : Array.isArray(v) ? ['+', v, 1] : v + 1);
       const r = circ ? plus1(circ.paint['circle-radius'] ?? 5) : Math.max(...c.parts.map((p) => p.size || 0), 10) / 2 + 2;
-      add({ id: hov, type: 'circle', source: `src-${c.id}`, ...zoomRange(c), ...(c.filter ? { filter: c.filter } : {}),
+      add({ id: hov, type: 'circle', source: `src-${c.id}`, ...zoomRange(c), ...(alone ? { filter: alone } : c.filter ? { filter: c.filter } : {}),
         layout: { visibility: c.visible ? 'visible' : 'none' },
         paint: { 'circle-radius': r, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': T.accent, 'circle-stroke-width': 2.5, 'circle-stroke-opacity': on } });
     } else {
@@ -607,6 +767,7 @@ map.on('load', async () => {
         paint: { 'line-color': T.accent, 'line-width': 4, 'line-opacity': on } });
     }
     ids[c.id].push(hov);
+    if (K) addClusters(c);
     // HTML labels (no glyph server needed)
     if (c.label) {
       const lab = data.features.filter((f) => f.properties[c.label] != null);
@@ -624,6 +785,8 @@ map.on('load', async () => {
           : isPoint ? { anchor: 'left', offset: [8, 0] } : { anchor: 'center', offset: [0, 0] };
         const m = new maplibregl.Marker({ element: el, ...at }).setLngLat(pt);
         m._at = at;
+        m._p = p;
+        m._i = f.id;
         m._rang = emprise(f.geometry);   // large features first
         if (c.visible) m.addTo(map);
         return m;
@@ -644,12 +807,15 @@ map.on('load', async () => {
   }
 
   buildToggles();
+  buildFilters();
   buildLegend();
   buildStory();
   bindInteractions();
   if (search) bindSearch(datas);
+  if (V.restrict && V.bounds) { lockView(); window.addEventListener('resize', lockView); }
   map.on('moveend', declutter);
   map.on('zoomend', markZoom);
+  if (Object.keys(CLUSTERS).length) map.on('idle', declutter);   // the groups change as tiles load
   map.once('idle', () => { declutter(); window.pubmapPret = true; });  // "map drawn" signal (tests, captures)
   markZoom();
 });
@@ -666,13 +832,18 @@ function emprise(g) {
 function declutter() {
   const placed = [];
   const z = map.getZoom();
+  const groups = Object.keys(CLUSTERS).filter((l) => map.getLayer(l));   // numbered circles keep their place
+  if (groups.length) map.queryRenderedFeatures({ layers: groups }).forEach((f) => { const p = map.project(f.geometry.coordinates); placed.push([p.x - 16, p.y - 16, p.x + 16, p.y + 16]); });
   for (const id of Object.keys(markers)) {
     if (!visible[id] || !inZoom(byId[id], z)) {
       if (visible[id]) markers[id].forEach((m) => { m.getElement().style.visibility = 'hidden'; });
       continue;
     }
+    const parts = byId[id].cluster ? ids[id].filter((l) => interactive.includes(l)) : null;   // grouped points lose their label
+    const seen = parts?.length ? new Set(map.queryRenderedFeatures({ layers: parts }).map((f) => f.id)) : null;
     for (const m of markers[id]) {
       const el = m.getElement();
+      if (m._off || (seen && !seen.has(m._i))) { el.style.visibility = 'hidden'; continue; }
       const p = map.project(m.getLngLat());
       const w = el.offsetWidth + 6, h = el.offsetHeight + 4;
       const { anchor, offset } = m._at;
@@ -683,6 +854,30 @@ function declutter() {
       if (!hit) placed.push(box);
     }
   }
+}
+
+// The visitor cannot leave the area: the initial view, widened to hold every chapter, plus a margin
+function lockView() {
+  const all = [V.bounds, ...cfg.story.chapters.map((c) => c.bounds).filter(Boolean)];
+  const bb = [0, 1].map((i) => Math.min(...all.map((b) => b[i]))).concat([2, 3].map((i) => Math.max(...all.map((b) => b[i]))));
+  map.setMaxBounds(null);
+  const cam = map.cameraForBounds(bb, { padding: padding() });
+  if (!cam) return;
+  const { width, height } = map.getContainer().getBoundingClientRect(), world = 512 * 2 ** cam.zoom, pad = 1.12;
+  const c = maplibregl.MercatorCoordinate.fromLngLat(cam.center), dx = (width * pad) / world / 2, dy = (height * pad) / world / 2;
+  const at = (x, y) => new maplibregl.MercatorCoordinate(x, Math.min(1, Math.max(0, y))).toLngLat();
+  map.setMaxBounds([at(c.x - dx, c.y + dy), at(c.x + dx, c.y - dy)]);
+}
+
+// Raster layers: tiles of a web service, or an image drawn by QGIS
+function addRaster(c) {
+  const r = c.raster, lid = `${c.id}-image`;
+  map.addSource(`src-${c.id}`, r.url ? { type: 'image', url: r.url, coordinates: r.coordinates }
+    : { type: 'raster', tiles: r.tiles, tileSize: r.tileSize, ...(r.scheme ? { scheme: r.scheme } : {}), ...(r.attribution ? { attribution: r.attribution } : {}),
+      ...(r.minzoom != null ? { minzoom: r.minzoom } : {}), ...(r.maxzoom != null ? { maxzoom: r.maxzoom } : {}) });
+  add({ id: lid, type: 'raster', source: `src-${c.id}`, ...zoomRange(c), layout: { visibility: c.visible ? 'visible' : 'none' },
+    paint: fade('raster', { 'raster-fade-duration': r.url ? 0 : 200, ...(r.paint || {}) }, c.opacity) });
+  ids[c.id].push(lid);
 }
 
 function setVisible(id, on) {
@@ -702,7 +897,7 @@ function buildBases() {
   el.id = 'pm-fonds';
   el.innerHTML = `<h3>${t('Fond de carte')}</h3><div class="pm-fonds-liste">${BASES.map((b) =>
     `<button type="button" data-b="${esc(b.id)}" class="${b === B ? 'actif' : ''}">${esc(b.name)}</button>`).join('')}</div>`;
-  $('#pm-calques').after(el);
+  $('#pm-filtres').after(el);
   el.addEventListener('click', (e) => {
     const bt = e.target.closest('button');
     if (!bt) return;
@@ -791,7 +986,7 @@ function buildToggles() {
     const z = e.target.closest('.pm-zoomer');
     if (z) {
       const data = DATAS?.[cfg.layers.indexOf(byId[z.dataset.z])];
-      const bb = data && bbox({ coordinates: data.features.map((f) => f.geometry?.coordinates).filter(Boolean) });
+      const bb = byId[z.dataset.z].bounds || data && bbox({ coordinates: data.features.map((f) => f.geometry?.coordinates).filter(Boolean) });
       if (bb) { turnOn(z.dataset.z); syncGroups(); buildLegend(); map.fitBounds(bb, { padding: padding(), maxZoom: 17, duration: REDUIT ? 0 : 900 }); }
       return;
     }
@@ -860,10 +1055,11 @@ function circlesLegend(lg) {
 }
 
 const diaItems = (c) => (c.diagram?.legend || []).map((it) => ({ ...it, kind: 'fill', stroke: c.diagram.stroke, width: 0.8 }));
-const hasLegend = (c) => c.inLegend && (c.legend.type === 'circles' || c.legend.items.length > 0 || diaItems(c).length > 0);
+const hasLegend = (c) => c.inLegend && (c.legend.type === 'circles' || c.legend.items.length > 0 || diaItems(c).length > 0 || c.legend.images?.length > 0);
 const soleItem = (c) => (c.legend.type !== 'circles' && c.legend.items.length === 1 && c.legend.items[0].label === c.name ? c.legend.items[0] : null);
 const legendBody = (c, only = null) => (c.legend.type === 'circles' ? circlesLegend(c.legend) : '') +
-  (only || [...(c.legend.items || []), ...diaItems(c)]).map((it) => `<div class="pm-leg-ligne">${swatch(it)}<span>${esc(it.label)}</span></div>`).join('');
+  (only || [...(c.legend.items || []), ...diaItems(c)]).map((it) => `<div class="pm-leg-ligne">${swatch(it)}<span>${esc(it.label)}</span></div>`).join('') +
+  (c.legend.images || []).map((u) => `<img class="pm-leg-img" src="${esc(u)}" alt="" onerror="const b=this.closest('.pm-leg-bloc');this.remove();if(b&&!b.querySelector('.pm-leg-ligne,.pm-leg-img'))b.remove()">`).join('');
 
 function buildLegend() {
   if (COMBO) {   // the legend is drawn once with its switches: only fold what is off
@@ -872,7 +1068,7 @@ function buildLegend() {
   }
   $('#pm-legende').innerHTML = cfg.layers.filter((c) => visible[c.id] && hasLegend(c)).map((c) => {
     const n = (c.legend.items || []).length + diaItems(c).length;
-    const titre = c.legend.type === 'circles' || n > 1 ? `<h3>${esc(c.name)}</h3>` : '';
+    const titre = c.legend.type === 'circles' || n !== 1 ? `<h3>${esc(c.name)}</h3>` : '';
     return `<div class="pm-leg-bloc">${titre}${legendBody(c)}</div>`;
   }).join('');
 }
@@ -893,10 +1089,9 @@ function cellHTML(v) {
 const titleOf = (c, p) => (c.popup.title && p[c.popup.title] != null ? p[c.popup.title] : c.label && p[c.label] != null ? p[c.label] : c.name);
 function popupHTML(c, p) {
   const title = c.popup.title && p[c.popup.title] != null ? p[c.popup.title] : c.name;
-  const rows = c.popup.fields.filter((x) => x.name !== c.popup.title).map((x) => {
-    let v = p[x.name];
-    return `<tr><td>${esc(x.label)}</td><td>${cellHTML(v)}</td></tr>`;
-  }).join('');
+  const long = (v) => typeof v === 'string' && v.length > 34;
+  const rows = c.popup.fields.filter((x) => x.name !== c.popup.title).map((x) =>
+    `<tr${long(p[x.name]) ? ' class="long"' : ''}><td>${esc(x.label)}</td><td>${cellHTML(p[x.name])}</td></tr>`).join('');
   return `<div class="pm-pop">${title !== c.name ? `<div class="pm-pop-couche">${esc(c.name)}</div>` : ''}` +
     `<div class="pm-pop-titre">${esc(title)}</div>${rows ? `<table>${rows}</table>` : ''}</div>`;
 }
@@ -906,30 +1101,66 @@ const select = (f) => {
   selected = f && f.id !== undefined ? { source: f.source, id: f.id } : null;
   if (selected) map.setFeatureState(selected, { sel: true });
 };
-// list: [{ c, props, f }] — several features under the click: page through them
+// list: [{ c, props, f }] or [{ html }] — several features under the click: page through them.
+// Returns a function that adds a page to the open popup (answers of WMS servers arrive later).
 const openPopup = (c, props, lngLat, list = null) => {
   if (popup) popup.remove();
   const items = list && list.length ? list : [{ c, props }];
   let k = 0;
-  popup = new maplibregl.Popup({ maxWidth: '340px' }).setLngLat(lngLat).addTo(map);
+  const mine = popup = new maplibregl.Popup({ maxWidth: 'min(340px, calc(100vw - 40px))' }).setLngLat(lngLat).addTo(map);
   const show = () => {
     const it = items[k];
     select(it.f);
     const nav = items.length > 1 ? `<div class="pm-pop-nav"><button type="button" data-d="-1" aria-label="${t('Précédente')}">‹</button>` +
       `<span>${k + 1} / ${items.length}</span><button type="button" data-d="1" aria-label="${t('Suivante')}">›</button></div>` : '';
-    popup.setHTML(nav + popupHTML(it.c, it.props));
-    popup.getElement().querySelectorAll('.pm-pop-nav button').forEach((b) => {
+    mine.setHTML(nav + (it.html || popupHTML(it.c, it.props)));
+    // a long sheet scrolls inside the popup instead of running out of the map
+    const body = mine.getElement().querySelector('.pm-pop');
+    if (body) body.style.maxHeight = `${Math.max(120, Math.min(420, map.getContainer().clientHeight * 0.55))}px`;
+    mine.setLngLat(lngLat);
+    mine.getElement().querySelectorAll('.pm-pop-nav button').forEach((b) => {
       b.onclick = () => { k = (k + +b.dataset.d + items.length) % items.length; show(); };
     });
   };
   show();
-  popup.on('close', () => select(null));
+  mine.on('close', () => { if (popup === mine) select(null); });
+  return (item, instead = false) => {
+    if (!mine.isOpen()) return;
+    if (instead) items.splice(0, items.length, item); else items.push(item);
+    show();
+  };
 };
+
+// WMS layers: asks the server what lies under the click (GetFeatureInfo)
+async function wmsInfo(c, lngLat) {
+  const res = 40075016.686 / (512 * 2 ** map.getZoom()), half = 50.5 * res;
+  const x = lngLat.lng * 111319.490793, y = Math.log(Math.tan(Math.PI / 4 + lngLat.lat * Math.PI / 360)) * 6378137;
+  for (const format of ['application/json', 'text/plain', 'text/html']) {
+    try {
+      const r = await fetch(c.raster.info.replace('{bbox}', [x - half, y - half, x + half, y + half].join(',')).replace('{format}', encodeURIComponent(format)));
+      const txt = (await r.text()).trim();
+      if (!r.ok || !txt || /ServiceException|ExceptionReport/.test(txt)) continue;
+      const head = `<div class="pm-pop"><div class="pm-pop-titre">${esc(c.name)}</div>`;
+      if (format === 'application/json') {
+        const feats = JSON.parse(txt).features || [];
+        if (!feats.length) return [];
+        return feats.slice(0, 6).map((f) => ({ html: `${head}<table>${Object.entries(f.properties || {}).filter(([, v]) => v != null && v !== '' && typeof v !== 'object').slice(0, 14)
+          .map(([k, v]) => `<tr${String(v).length > 34 ? ' class="long"' : ''}><td>${esc(k)}</td><td>${cellHTML(v)}</td></tr>`).join('')}</table></div>` }));
+      }
+      const plain = (format === 'text/html' ? new DOMParser().parseFromString(txt, 'text/html').body.textContent : txt).replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+      if (!plain || /no features|no results|aucun/i.test(plain.slice(0, 80))) return [];
+      const pairs = format === 'text/plain' ? [...plain.matchAll(/^ *([^=\n]{1,60}?) *= *'?(.*?)'? *$/gm)].filter((m) => m[2] !== '' && m[2] !== 'null').slice(0, 14) : [];
+      if (pairs.length) return [{ html: `${head}<table>${pairs.map(([, k, v]) => `<tr${v.length > 34 ? ' class="long"' : ''}><td>${esc(k)}</td><td>${cellHTML(v)}</td></tr>`).join('')}</table></div>` }];
+      return [{ html: `${head}<div class="pm-pop-brut">${esc(plain.slice(0, 900))}</div></div>` }];
+    } catch { /* format refused: try the next one */ }
+  }
+  return [];
+}
 
 function bindInteractions() {
   const byLayer = {};
   cfg.layers.forEach((c) => ids[c.id].forEach((l) => { byLayer[l] = c; }));
-  let hovered = null;
+  let hovered = null, asked = 0;
   const bulle = TL.hover ? new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: 'pm-bulle', offset: 14, maxWidth: '260px' }) : null;
   map.on('mousemove', (e) => {
     const f = under(e.point)[0];
@@ -941,9 +1172,11 @@ function bindInteractions() {
       hovered = { source: f.source, id: f.id };
       map.setFeatureState(hovered, { hover: true });
     }
-    map.getCanvas().style.cursor = measure.active ? 'crosshair' : f ? 'pointer' : '';
+    const group = f ? null : clusterAt(e.point);
+    map.getCanvas().style.cursor = measure.active ? 'crosshair' : f || group ? 'pointer' : '';
     if (bulle) {
       if (f && !measure.active) bulle.setLngLat(e.lngLat).setText(String(titleOf(byLayer[f.layer.id], f.properties))).addTo(map);
+      else if (group && !measure.active) bulle.setLngLat(e.lngLat).setText(`${fmt.format(group.f.properties.point_count)} ${t('entités regroupées : cliquez pour zoomer')}`).addTo(map);
       else bulle.remove();
     }
   });
@@ -951,7 +1184,10 @@ function bindInteractions() {
   map.on('click', (e) => {
     if (measure.active) return;
     const all = under(e.point);
-    if (!all.length) return;
+    const group = clusterAt(e.point);
+    if (group) { openCluster(group, e.lngLat); return; }
+    const wms = cfg.layers.filter((c) => c.raster?.info && visible[c.id] && inZoom(c));
+    if (!all.length && !wms.length) return;
     if (bulle) bulle.remove();
     const seen = new Set(), list = [];
     for (const f of all) {
@@ -960,7 +1196,12 @@ function bindInteractions() {
       seen.add(key);
       list.push({ c: byLayer[f.layer.id], props: f.properties, f });
     }
-    openPopup(list[0].c, list[0].props, e.lngLat, list);
+    let more = list.length ? openPopup(list[0].c, list[0].props, e.lngLat, list) : null;
+    const turn = ++asked;
+    wms.forEach((c) => wmsInfo(c, e.lngLat).then((pages) => {
+      if (turn !== asked) return;   // another click since
+      pages.forEach((pg) => { if (more) more(pg); else more = openPopup(null, null, e.lngLat, [pg]); });
+    }));
   });
 }
 
@@ -971,9 +1212,41 @@ function bbox(g) {
   if (g && g.coordinates) walk(g.coordinates);
   return isFinite(x0) ? [x0, y0, x1, y1] : null;
 }
+// Address lookup. France: IGN geocoding service (BAN), while typing. World: Nominatim, whose rules
+// forbid queries on every keystroke, hence a request only when the visitor asks for it.
+const geocode = {
+  async ban(q) {
+    const c = map.getCenter();
+    const r = await fetch(`https://data.geopf.fr/geocodage/search?index=address&limit=5&lon=${c.lng.toFixed(3)}&lat=${c.lat.toFixed(3)}&q=${encodeURIComponent(q)}`);
+    if (!r.ok) throw new Error(r.status);
+    const Z = { housenumber: 17.5, street: 16, locality: 15, municipality: 12 };
+    return (await r.json()).features.map((f) => ({ t: f.properties.label, sub: f.properties.context, at: f.geometry.coordinates, zoom: Z[f.properties.type] || 15 }));
+  },
+  async osm(q) {
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=${LANG}&q=${encodeURIComponent(q)}`);
+    if (!r.ok) throw new Error(r.status);
+    return (await r.json()).map((x) => { const b = x.boundingbox.map(Number); const [a, ...rest] = x.display_name.split(', ');
+      return { t: a, sub: rest.join(', '), at: [+x.lon, +x.lat], bounds: [b[2], b[0], b[3], b[1]] }; });
+  },
+};
+const GEO_SOURCE = { ban: '© BAN · IGN', osm: '© OpenStreetMap' };
+let place = null;
+function showPlace(h) {
+  const lim = map.getMaxBounds?.();
+  if (lim && !lim.contains(h.at)) { notice(t('Ce lieu est hors de la zone de la carte')); return; }
+  place?.remove();
+  const pop = new maplibregl.Popup({ offset: 34, closeOnClick: false, focusAfterOpen: false, maxWidth: 'min(300px, calc(100vw - 40px))' })
+    .setHTML(`<div class="pm-pop"><div class="pm-pop-titre">${esc(h.t)}</div><div class="pm-pop-brut">${esc(h.sub || '')}</div></div>`);
+  const m = place = new maplibregl.Marker({ color: T.accent }).setLngLat(h.at).setPopup(pop).addTo(map);
+  m.togglePopup();
+  pop.on('close', () => m.remove());
+  const big = h.bounds && Math.max(h.bounds[2] - h.bounds[0], h.bounds[3] - h.bounds[1]) > 0.004;
+  if (big) map.fitBounds(h.bounds, { padding: padding(), maxZoom: 17 });
+  else map.flyTo({ center: h.at, zoom: h.zoom || 17, padding: padding() });
+}
 function bindSearch(datas) {
   const index = [];
-  cfg.layers.forEach((c, i) => {
+  if (TL.search) cfg.layers.forEach((c, i) => {
     const field = c.popup.title || c.label;
     if (!field) return;
     for (const f of datas[i].features) {
@@ -983,35 +1256,58 @@ function bindSearch(datas) {
     }
   });
   const el = search.el, input = el.querySelector('input'), ul = el.querySelector('ul');
-  if (!index.length) { el.remove(); return; }
-  let hits = [], sel = -1;
+  if (!index.length && !GEOCODER) { el.remove(); return; }
+  if (GEOCODER) input.placeholder = t(index.length ? 'Rechercher ou saisir une adresse…' : 'Rechercher une adresse…');
+  let found = [], places = [], info = '', sel = -1, turn = 0, wait = null;
+  const hits = () => [...found, ...places];
   const show = () => {
-    ul.innerHTML = hits.map((h, i) => `<li role="option" data-i="${i}" class="${i === sel ? 'sel' : ''}"><b>${esc(h.t)}</b><span>${esc(h.c.name)}</span></li>`).join('');
-    el.classList.toggle('ouverte', hits.length > 0);
+    const all = hits();
+    ul.innerHTML = all.map((h, i) => `<li role="option" data-i="${i}" class="${i === sel ? 'sel' : ''}"><b>${esc(h.t)}</b><span>${esc(h.c ? h.c.name : h.sub || '')}</span></li>`).join('') +
+      (info ? `<li class="pm-info">${esc(info)}</li>` : '') + (places.some((h) => h.at) ? `<li class="pm-info">${GEO_SOURCE[GEOCODER]}</li>` : '');
+    el.classList.toggle('ouverte', all.length > 0 || !!info);
+  };
+  const reset = () => { found = []; places = []; info = ''; sel = -1; turn++; clearTimeout(wait); show(); };
+  const ask = async (q) => {
+    const mine = ++turn;
+    try {
+      const res = await geocode[GEOCODER](q);
+      if (mine !== turn) return;
+      places = res; info = res.length || found.length ? '' : t('Aucune adresse trouvée');
+    } catch {
+      if (mine !== turn) return;
+      places = []; info = t('Service d’adresses indisponible');
+    }
+    if (sel < 0 && hits().length) sel = 0;
+    show();
   };
   const go = (h) => {
     if (!h) return;
-    zoomTo(h.c, h.f);
-    hits = []; sel = -1; show();
+    if (h.ask) { ask(h.ask); return; }
+    if (h.at) showPlace(h); else zoomTo(h.c, h.f);
     input.value = h.t;
+    reset();
     input.blur();
   };
   input.addEventListener('input', () => {
-    const q = norm(input.value.trim());
-    hits = q.length < 2 ? [] : index.filter((x) => x.n.includes(q))
-      .sort((a, b) => (a.n.startsWith(q) ? 0 : 1) - (b.n.startsWith(q) ? 0 : 1) || a.t.length - b.t.length).slice(0, 8);
-    sel = hits.length ? 0 : -1;
+    const raw = input.value.trim(), q = norm(raw);
+    turn++; clearTimeout(wait); info = ''; places = [];
+    found = q.length < 2 ? [] : index.filter((x) => x.n.includes(q) && passes(x.c, x.f.properties))
+      .sort((a, b) => (a.n.startsWith(q) ? 0 : 1) - (b.n.startsWith(q) ? 0 : 1) || a.t.length - b.t.length).slice(0, GEOCODER ? 5 : 8);
+    if (GEOCODER === 'osm' && q.length > 2) places = [{ ask: raw, t: `${t('Chercher cette adresse')} : ${raw}`, sub: t('Entrée pour lancer la recherche') }];
+    if (GEOCODER === 'ban' && q.length > 2) wait = setTimeout(() => ask(raw), 300);
+    sel = hits().length ? 0 : -1;
     show();
   });
   input.addEventListener('keydown', (e) => {
+    const all = hits();
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      if (hits.length) { sel = (sel + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length; show(); }
-    } else if (e.key === 'Enter') go(hits[sel]);
-    else if (e.key === 'Escape') { hits = []; show(); }
+      if (all.length) { sel = (sel + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length; show(); }
+    } else if (e.key === 'Enter') { e.preventDefault(); go(all[sel]); }   // else the same key press closes the popup just opened
+    else if (e.key === 'Escape') reset();
   });
-  ul.addEventListener('mousedown', (e) => { const li = e.target.closest('li'); if (li) { e.preventDefault(); go(hits[+li.dataset.i]); } });
-  input.addEventListener('blur', () => setTimeout(() => { hits = []; show(); }, 150));
+  ul.addEventListener('mousedown', (e) => { e.preventDefault(); const li = e.target.closest('li[data-i]'); if (li) go(hits()[+li.dataset.i]); });
+  input.addEventListener('blur', () => setTimeout(reset, 150));
 }
 
 // ---------------------------------------------------------------- story
@@ -1085,68 +1381,112 @@ function ringArea(pts) {   // spherical area of a ring (m²)
 }
 const fmtDist = (m) => (m < 1000 ? `${fmt.format(Math.round(m))} m` : `${fmt.format(+(m / 1000).toFixed(m < 1e4 ? 2 : 1))} km`);
 const fmtArea = (a) => (a < 1e4 ? `${fmt.format(Math.round(a))} m²` : a < 1e6 ? `${fmt.format(+(a / 1e4).toFixed(2))} ha` : `${fmt.format(+(a / 1e6).toFixed(2))} km²`);
+// A finished shape stays on the map with its measurement, until its cross is clicked
+function measured(mode, pts) {
+  if (mode === 'line') {
+    let d = 0;
+    for (let i = 1; i < pts.length; i++) d += haversine(pts[i - 1], pts[i]);
+    return `<b>${fmtDist(d)}</b>`;
+  }
+  let per = 0;
+  for (let i = 0; i < pts.length; i++) per += haversine(pts[i], pts[(i + 1) % pts.length]);
+  return `<b>${fmtArea(ringArea(pts))}</b><span>${t('périmètre')} ${fmtDist(per)}</span>`;
+}
 const measure = {
-  active: null, pts: [], hover: null, btn: null, box: null,
+  active: null, pts: [], hover: null, btn: null, box: null, shapes: [],
+  enough(pts = this.pts) { return pts.length >= (this.active === 'line' ? 2 : 3); },
   toggle(mode, btn) {
     const same = this.active === mode;
-    this.stop();
+    this.pause();
     if (same) return;
     this.active = mode; this.btn = btn; btn.classList.add('actif');
     if (!this.box) {
       this.box = document.createElement('div');
       this.box.className = 'pm-mesure';
+      this.box.innerHTML = `<div class="pm-mesure-txt" role="status"></div><button type="button" class="pm-mesure-fin">${t('Terminer')}</button>` +
+        `<button type="button" class="pm-mesure-x" title="${t('Effacer les mesures et fermer')}" aria-label="${t('Effacer les mesures et fermer')}">×</button>`;
+      this.box.querySelector('.pm-mesure-fin').onclick = () => this.finish();
+      this.box.querySelector('.pm-mesure-x').onclick = () => this.clear();
       document.getElementById('pm-carte').append(this.box);
     }
     this.box.hidden = false;
-    this.ensure();
+    map.doubleClickZoom.disable();
     this.render();
   },
   ensure() {
     if (map.getSource('pm-mesure')) return;
     map.addSource('pm-mesure', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
     add({ id: 'pm-mesure-surface', type: 'fill', source: 'pm-mesure', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': T.accent, 'fill-opacity': 0.14 } });
-    add({ id: 'pm-mesure-trait', type: 'line', source: 'pm-mesure', filter: ['!=', ['geometry-type'], 'Point'], paint: { 'line-color': T.accent, 'line-width': 2.4, 'line-dasharray': [2, 1.2] } });
+    add({ id: 'pm-mesure-trait', type: 'line', source: 'pm-mesure', filter: ['all', ['!=', ['geometry-type'], 'Point'], ['!', ['has', 'fini']]], paint: { 'line-color': T.accent, 'line-width': 2.4, 'line-dasharray': [2, 1.2] } });
+    add({ id: 'pm-mesure-fini', type: 'line', source: 'pm-mesure', filter: ['all', ['!=', ['geometry-type'], 'Point'], ['has', 'fini']], paint: { 'line-color': T.accent, 'line-width': 2.6 } });
     add({ id: 'pm-mesure-points', type: 'circle', source: 'pm-mesure', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 4.5, 'circle-color': '#fff', 'circle-stroke-color': T.accent, 'circle-stroke-width': 2 } });
   },
-  stop() {
+  /** Puts the tool away; the finished shapes stay. */
+  pause() {
     if (this.btn) this.btn.classList.remove('actif');
     this.active = null; this.pts = []; this.hover = null; this.btn = null;
     if (this.box) this.box.hidden = true;
-    if (map.getSource('pm-mesure')) map.getSource('pm-mesure').setData({ type: 'FeatureCollection', features: [] });
     map.doubleClickZoom.enable();
+    this.render();
+  },
+  /** Right click, double click, Enter or "Finish": the current shape is kept with its measurement. */
+  finish() {
+    const px = this.pts.map((p) => map.project(p));   // a double click places the same point twice
+    const pts = this.pts.filter((_, i) => !i || Math.hypot(px[i].x - px[i - 1].x, px[i].y - px[i - 1].y) > 5);
+    if (this.active && this.enough(pts)) {
+      const shape = { mode: this.active, pts };
+      const el = document.createElement('div');
+      el.className = 'pm-mesure-lab';
+      el.innerHTML = `<div>${measured(shape.mode, pts)}</div><button type="button" title="${t('Effacer cette mesure')}" aria-label="${t('Effacer cette mesure')}">×</button>`;
+      ['mousedown', 'click', 'dblclick', 'touchstart', 'contextmenu'].forEach((n) => el.addEventListener(n, (e) => e.stopPropagation()));
+      el.querySelector('button').onclick = () => { shape.marker.remove(); this.shapes = this.shapes.filter((x) => x !== shape); this.render(); };
+      const n = pts.length;
+      const at = shape.mode === 'line' ? pts[n - 1] : [pts.reduce((a, p) => a + p[0], 0) / n, pts.reduce((a, p) => a + p[1], 0) / n];
+      shape.marker = new maplibregl.Marker({ element: el, ...(shape.mode === 'line' ? { anchor: 'bottom', offset: [0, -10] } : {}) }).setLngLat(at).addTo(map);
+      this.shapes.push(shape);
+    }
+    this.pts = []; this.hover = null;
+    this.render();
+  },
+  /** The cross: shapes and measurements disappear. */
+  clear() {
+    this.shapes.forEach((x) => x.marker.remove());
+    this.shapes = [];
+    this.pause();
   },
   render() {
-    const pts = this.hover && !this.done ? [...this.pts, this.hover] : this.pts;
-    const feats = pts.map((p) => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: p } }));
-    let txt = t(this.active === 'line' ? 'Cliquez pour placer les points ; double-clic pour finir.' : 'Cliquez les sommets de la surface ; double-clic pour finir.');
-    if (this.active === 'line' && pts.length > 1) {
-      feats.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: pts } });
-      let d = 0;
-      for (let i = 1; i < pts.length; i++) d += haversine(pts[i - 1], pts[i]);
-      txt = `<b>${fmtDist(d)}</b>`;
-    } else if (this.active === 'area' && pts.length > 2) {
-      feats.push({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...pts, pts[0]]] } });
-      let per = 0;
-      for (let i = 0; i < pts.length; i++) per += haversine(pts[i], pts[(i + 1) % pts.length]);
-      txt = `<b>${fmtArea(ringArea(pts))}</b><span>${t('périmètre')} ${fmtDist(per)}</span>`;
-    } else if (this.active === 'area' && pts.length === 2) {
-      feats.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: pts } });
-    }
-    map.getSource('pm-mesure')?.setData({ type: 'FeatureCollection', features: feats });
-    this.box.innerHTML = `${txt}<button type="button" aria-label="${t('Fermer')}">×</button>`;
-    this.box.querySelector('button').onclick = () => this.stop();
+    if (!this.active && !this.shapes.length && !map.getSource('pm-mesure')) return;
+    this.ensure();
+    const feats = [];
+    const draw = (mode, pts, fini) => {
+      const properties = fini ? { fini: 1 } : {};
+      const geometry = mode === 'area' && pts.length > 2 ? { type: 'Polygon', coordinates: [[...pts, pts[0]]] } : pts.length > 1 ? { type: 'LineString', coordinates: pts } : null;
+      if (geometry) feats.push({ type: 'Feature', properties, geometry });
+      pts.forEach((p) => feats.push({ type: 'Feature', properties, geometry: { type: 'Point', coordinates: p } }));
+    };
+    this.shapes.forEach((x) => draw(x.mode, x.pts, true));
+    const pts = this.hover ? [...this.pts, this.hover] : this.pts;
+    if (this.active) draw(this.active, pts, false);
+    map.getSource('pm-mesure').setData({ type: 'FeatureCollection', features: feats });
+    if (!this.active) return;
+    const help = this.pts.length ? t('Clic droit ou double-clic pour terminer.') : t(this.active === 'line' ? 'Cliquez pour placer les points.' : 'Cliquez les sommets de la surface.');
+    this.box.querySelector('.pm-mesure-txt').innerHTML = this.pts.length && this.enough(pts) ? `${measured(this.active, pts)}<span>${help}</span>` : help;
+    this.box.querySelector('.pm-mesure-fin').hidden = !this.enough();
   },
 };
 map.on('click', (e) => {
   if (!measure.active) return;
-  if (measure.done) { measure.pts = []; measure.done = false; }
   measure.pts.push([e.lngLat.lng, e.lngLat.lat]);
-  map.doubleClickZoom.disable();
   measure.render();
 });
-map.on('dblclick', (e) => { if (measure.active) { e.preventDefault(); measure.done = true; measure.hover = null; measure.render(); } });
-map.on('mousemove', (e) => { if (measure.active && measure.pts.length && !measure.done) { measure.hover = [e.lngLat.lng, e.lngLat.lat]; measure.render(); } });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && measure.active) measure.stop(); });
+map.on('dblclick', (e) => { if (measure.active) { e.preventDefault(); measure.finish(); } });
+map.on('contextmenu', (e) => { if (measure.active) { e.originalEvent?.preventDefault(); measure.finish(); } });
+map.on('mousemove', (e) => { if (measure.active && measure.pts.length) { measure.hover = [e.lngLat.lng, e.lngLat.lat]; measure.render(); } });
+document.addEventListener('keydown', (e) => {
+  if (!measure.active || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
+  if (e.key === 'Enter' && document.activeElement?.tagName !== 'BUTTON') measure.finish();
+  else if (e.key === 'Escape') { if (measure.pts.length) { measure.pts = []; measure.hover = null; measure.render(); } else measure.pause(); }
+});
 
 // ---------------------------------------------------------------- sharing, embedding, image, printing
 function viewURL() {
@@ -1192,7 +1532,7 @@ function exportPNG() {
     // HTML labels: drawn again on the image
     g.font = `600 ${Math.round(12 * k)}px ${css.getPropertyValue('--font-body')}`;
     g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
-    document.querySelectorAll('.pm-etiquette').forEach((el) => {
+    document.querySelectorAll('.pm-etiquette, .pm-mesure-lab b').forEach((el) => {
       if (el.style.visibility === 'hidden' || !el.isConnected) return;
       const r = el.getBoundingClientRect(), m = src.getBoundingClientRect();
       const x = (r.left + r.width / 2 - m.left) * k, y = (r.top + r.height / 2 - m.top) * k + head;
@@ -1257,6 +1597,7 @@ function openTable() {
     const needle = norm(q.value.trim());
     const bb = map.getBounds();
     shown = data.features.filter((f) => {
+      if (!passes(c, f.properties)) return false;
       if (needle && !fields.some((x) => f.properties[x.name] != null && norm(f.properties[x.name]).includes(needle))) return false;
       if (vue.checked) { const b = bbox(f.geometry); if (!b || b[2] < bb.getWest() || b[0] > bb.getEast() || b[3] < bb.getSouth() || b[1] > bb.getNorth()) return false; }
       return true;
@@ -1285,6 +1626,8 @@ function openTable() {
   q.oninput = draw;
   vue.onchange = draw;
   map.on('moveend', () => { if (vue.checked && pane.isConnected) draw(); });
+  const again = () => { if (pane.isConnected) draw(); else window.removeEventListener('pm-filtre', again); };
+  window.addEventListener('pm-filtre', again);
   pane.querySelector('.pm-fermer').onclick = () => pane.remove();
   pane.querySelector('.pm-table-csv').onclick = () => {
     const c = cfg.layers[+sel.value], fields = c.popup.fields;

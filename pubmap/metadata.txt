@@ -2,15 +2,16 @@
 name=PubMap
 qgisMinimumVersion=3.40
 qgisMaximumVersion=3.99
-description=Publish QGIS maps as static MapLibre GL JS websites, with a story told in chapters and webmapping tools (search, measure, attribute table, share, print). English and French.
+description=Publish QGIS maps as static MapLibre GL JS websites, with a story told in chapters and webmapping tools (search, filters, measure, attribute table, share, print). English and French.
 about=PubMap turns a QGIS project into a static website powered by MapLibre GL JS 6: no server, no account, no API key.
     What sets it apart is the story (chapters as tabs or scrollytelling, each with its own extent and visible layers) and vector rendering with WebGL.
-    QGIS styles are translated: single, categorized, graduated and rule-based renderers, data-defined properties, diagrams, hatches, SVG markers and gradients.
+    QGIS styles are translated: single, categorized, graduated and rule-based renderers, point clusters, data-defined properties, diagrams, hatches, SVG markers and gradients.
+    Raster layers are published too: WMS, WMTS and XYZ services live, local rasters as an image drawn by QGIS.
     The site is customised without code: themes, colours, panel layout, bundled fonts, custom CSS and HTML. The workshop and the site exist in English and French.
     Dependencies: none, everything needed is bundled (MapLibre GL JS, BSD-3-Clause; fonts, SIL OFL 1.1).
     Licence: the plugin is GPL-3.0-or-later; the files copied into exported websites are MIT, so you publish your sites under the terms you choose.
-    Restrictions: vector layers only; the site must be served over http(s), not opened from file://; the IGN basemaps mainly cover France (OpenFreeMap and custom basemaps are worldwide).
-version=0.5.0
+    Restrictions: WMTS services need a web (EPSG:3857) tile grid and some servers refuse other sites (PubMap warns and can draw a static image instead); the optional address search sends what the visitor types to IGN or OpenStreetMap; the site must be served over http(s), not opened from file://; the IGN basemaps mainly cover France (OpenFreeMap and custom basemaps are worldwide).
+version=0.6.0
 author=sphaxyycode
 email=contact@syphax.dev
 homepage=https://github.com/sphaxyycode/pubmap
@@ -24,6 +25,7 @@ experimental=True
 deprecated=False
 hasProcessingProvider=no
 supportsQt6=False
-changelog=0.5.0: QGIS diagrams (pie charts, histograms, stacked bars), layer switches inside the legend (optional), Positron basemap by default with place names in the site's language, accents normalised and repaired when a layer was read with the wrong encoding, sizes in map units corrected for Web Mercator projects, link to the source code.
+changelog=0.6.0: filters for visitors (values, numbers, dates, text), address search (IGN for France, OpenStreetMap for the world, off by default), clusters of nearby points, WMS, WMTS, XYZ and raster layers with WMS query on click, map locked to its extent, project settings saved to a file and loaded from one, measurements that stay on the map until removed, popups that wrap and scroll long text.
+    0.5.0: QGIS diagrams (pie charts, histograms, stacked bars), layer switches inside the legend (optional), Positron basemap by default with place names in the site's language, accents normalised and repaired when a layer was read with the wrong encoding, sizes in map units corrected for Web Mercator projects, link to the source code.
     0.4.1: rendering closer to QGIS (thin lines, translucent polygons, line-end arrows, coordinate precision, point labels beside their symbol, cased lines in the legend), advanced tools switch, GPL licence (MIT for the exported site files), English code comments.
     0.4.0: English version (workshop and site), new logo, workshop preferences, measure, attribute table, sharing and embedding, PNG export, printing, coordinates, bookmarks, mini-map, globe, custom basemap.

@@ -7,20 +7,20 @@ from html import escape
 
 from qgis.core import QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsLayerTree, QgsProject
 
-from . import basemaps, diagrams, exporter, symbology
+from . import basemaps, diagrams, exporter, raster, symbology
 from .config import FONTS, group_path, scale_to_zoom
 from .text import clean_tree, to_ascii
 from ..i18n import tr, tr_to
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(HERE, "web")
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 PROJECT_URL = "https://github.com/sphaxyycode/pubmap"  # linked at the bottom of every exported site
 
 # Fixed page strings (the rest is translated by pubmap.js)
 SITE_EN = {"Récit de la carte": "Map story", "Ouvrir ou fermer le panneau": "Open or close the panel",
            "Chapitres": "Chapters", "Légende": "Legend", "Couches": "Layers", "Sources et méthode": "Sources and method",
-           "Carte": "Map", "Cette carte nécessite JavaScript.": "This map needs JavaScript."}
+           "Filtres": "Filters", "Carte": "Map", "Cette carte nécessite JavaScript.": "This map needs JavaScript."}
 
 
 ADVANCED = ("measure", "table", "share", "png", "print", "coords", "bookmarks", "minimap", "globe")
@@ -74,7 +74,7 @@ def ordered_layers(cfg, project=None):
     for node in project.layerTreeRoot().findLayers():
         lyr = node.layer()
         lc = cfg["layers"].get(lyr.id()) if lyr else None
-        if lc and lc.get("enabled") and lyr.type() == 0 and lyr.isSpatial():
+        if lc and lc.get("enabled") and (raster.is_raster(lyr) or lyr.type() == 0 and lyr.isSpatial()):
             out.append((lyr, lc))
     return out
 
@@ -110,6 +110,60 @@ def layer_tree(cfg, project, ids):
     return walk(project.layerTreeRoot())
 
 
+def cluster_spec(layer, lc, res, dg, accent):
+    """Grouping of nearby points, or None. Diagrams and proportional circles stay one by one."""
+    c = lc.get("cluster") or {}
+    if not c.get("on") or dg or lc.get("mode") == "proportional" or symbology.geom_kind(layer) != "point" \
+            or any(p["type"] == "heatmap" for p in res["parts"]):
+        return None
+    return {"radius": max(10, min(120, int(c.get("radius") or 45))), "color": c.get("color") or accent, "maxZoom": 16}
+
+
+def raster_entry(lyr, lc, lid, name, img_dir, frame, log):
+    """Raster layer for the site: (entry or None, bytes written, warnings)."""
+    warn, size, spec = [], 0, None
+    bounds = exporter.extent_wgs84(lyr)
+    log(tr("Couche image « %s »…") % name)
+    if lc.get("source", "direct") == "direct":
+        spec, why = raster.direct(lyr, lc.get("info", True))
+        if spec is None:
+            warn.append(tr("%s : image figée à la place") % why)
+        else:
+            url = spec["tiles"][0]
+            middle = frame or bounds
+            problem = raster.check(spec, middle)
+            if problem:
+                warn.append(problem)
+            if url.startswith("http://"):
+                warn.append(tr("adresse en http : un site en https ne pourra pas l'afficher"))
+            if raster.SECRET.search(url):
+                warn.append(tr("l'adresse contient une clé, visible par tous dans le site publié"))
+    legend = {"type": "classes", "items": raster.legend_items(lyr) if raster.service(lyr) is None else []}
+    if spec is None:
+        os.makedirs(img_dir, exist_ok=True)
+        pic = raster.picture(lyr, img_dir, lid + "-image", int(lc.get("pixels") or 4096), frame)
+        if pic is None:
+            return None, 0, warn + [tr("rien à dessiner sur l'emprise : couche ignorée")]
+        spec = {"url": "data/img/" + pic[0], "coordinates": pic[1]}
+        size = os.path.getsize(os.path.join(img_dir, pic[0]))
+        bounds = [pic[1][0][0], pic[1][2][1], pic[1][2][0], pic[1][0][1]]
+        log(tr("   image de %.1f Mo") % (size / 1048576))
+        if size > 25 * 1048576:
+            warn.append(tr("image de %.0f Mo, au-delà de la limite de 25 Mo par fichier de Cloudflare Pages") % (size / 1048576))
+    images = spec.pop("legend", [])
+    if images and not legend["items"]:
+        legend["images"] = images
+    zq = qgis_zoom_range(lyr)
+    return {
+        "id": lid, "name": name, "kind": "raster", "raster": spec, "parts": [], "filter": None, "overlay": None, "legend": legend,
+        "popup": {"title": None, "fields": []}, "label": None, "visible": lc.get("visible", True), "toggle": lc.get("toggle", True),
+        "inLegend": lc.get("legend", True), "count": 0, "download": False, "bounds": bounds,
+        "opacity": max(0, min(100, int(lc.get("opacity", 100)))) / 100 * lyr.opacity(),
+        "minzoom": lc.get("minzoom") if lc.get("minzoom") is not None else zq[0],
+        "maxzoom": lc.get("maxzoom") if lc.get("maxzoom") is not None else zq[1],
+    }, size, warn
+
+
 def build(cfg, out_dir, project=None, log=print):
     """Builds the site in out_dir (created or updated). Returns a summary."""
     project = project or QgsProject.instance()
@@ -126,6 +180,13 @@ def build(cfg, out_dir, project=None, log=print):
     if os.path.isdir(img_dir):  # images from a previous export
         shutil.rmtree(img_dir)
 
+    theme = dict(cfg["theme"])
+    frame = cfg["view"].get("bounds") if cfg["view"].get("source") == "canevas" else None
+    if not frame:  # area of the vector layers: what an image of a world-wide service must cover
+        boxes = [b for b in (exporter.extent_wgs84(x) for x, _ in ordered_layers(cfg, project) if x.type() == 0) if b]
+        if boxes:
+            frame = [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
+
     for lyr, lc in reversed(ordered_layers(cfg, project)):  # bottom to top
         name = lc.get("name") or lyr.name()
         lid = slug(name)
@@ -133,6 +194,17 @@ def build(cfg, out_dir, project=None, log=print):
             lid += "-b"
         used.add(lid)
         ids[lyr.id()] = lid
+        if raster.is_raster(lyr):
+            entry, size, warn = raster_entry(lyr, lc, lid, name, img_dir, frame, log)
+            warnings += ["%s : %s" % (name, w) for w in warn]
+            if entry is None:
+                del ids[lyr.id()]
+                continue
+            layers_rt.append(entry)
+            total_bytes += size
+            if entry["bounds"] and raster.service(lyr) is None:
+                extents.append(entry["bounds"])
+            continue
         if lc.get("mode") == "proportional" and lc["prop"].get("field"):
             f = lc["prop"]["field"]
             i = lyr.fields().indexOf(f)
@@ -152,7 +224,8 @@ def build(cfg, out_dir, project=None, log=print):
         accents = {}
         popup = lc.get("popup", {})
         pfields = [p for p in popup.get("fields", []) if p.get("show")]
-        fields = list(dict.fromkeys(res["fields"] + [p["name"] for p in pfields] +
+        filters = [p for p in popup.get("fields", []) if p.get("filter") and lyr.fields().indexOf(p["name"]) >= 0]
+        fields = list(dict.fromkeys(res["fields"] + [p["name"] for p in pfields + filters] +
                                     [x for x in (popup.get("title"), lc.get("label")) if x]))
         path = os.path.join(data_dir, lid + ".geojson")
         log(tr("Export de « %s »…") % name)
@@ -199,6 +272,8 @@ def build(cfg, out_dir, project=None, log=print):
             "minzoom": zmin, "maxzoom": zmax, "download": bool(lc.get("download")),
             "id": lid, "name": name, "file": "data/%s.geojson" % lid, "kind": res["kind"],
             "parts": res["parts"], "filter": res["filter"], "legend": res["legend"], "diagram": dg.spec if dg else None,
+            "cluster": cluster_spec(lyr, lc, res, dg, theme["accent"]),
+            "filters": [{"name": p["name"], "label": p.get("label") or p["name"]} for p in filters],
             "popup": {"title": popup.get("title"), "fields": [{"name": p["name"], "label": p.get("label") or p["name"]} for p in pfields]},
             "label": lc.get("label"), "visible": lc.get("visible", True), "toggle": lc.get("toggle", True),
             "inLegend": lc.get("legend", True), "count": n,
@@ -264,7 +339,6 @@ def build(cfg, out_dir, project=None, log=print):
             if L["id"] in hidden:
                 L["visible"] = False
 
-    theme = dict(cfg["theme"])
     runtime = {
         "generator": GENERATOR, "projectUrl": PROJECT_URL,
         "lang": lang,

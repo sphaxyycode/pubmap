@@ -226,7 +226,7 @@ def valid_bounds(r):
 def extent_wgs84(layer):
     """Extent in WGS 84, or None if the layer is empty or its extent is invalid."""
     ext = layer.extent()
-    if ext.isNull() or ext.isEmpty() and ext.width() == 0 and ext.height() == 0 and layer.featureCount() <= 0:
+    if ext.isNull() or ext.isEmpty() and ext.width() == 0 and ext.height() == 0 and (layer.type() != 0 or layer.featureCount() <= 0):
         return None
     try:
         return valid_bounds(_transform(layer).transformBoundingBox(ext))

@@ -73,16 +73,19 @@ The plugin window walks you through five steps. It speaks English and French and
 
 | Step | What you set |
 |---|---|
-| 01 Layers | published layers (QGIS folders kept, exclusive folders), name, QGIS style or proportional circles, popup fields, labels, opacity, zoom range, simplification, GeoJSON download |
+| 01 Layers | published layers (QGIS folders kept, exclusive folders), name, QGIS style or proportional circles, popup fields, fields visitors can filter on, clusters of nearby points, labels, opacity, zoom range, simplification, GeoJSON download |
 | 02 Style | starting theme (Light, Dark, Editorial, Glass), 5 colours, corner radius, shadow, glass, panel (left, right, floating, bottom, minimal), phone layout, bundled fonts, custom CSS and HTML |
 | 03 Story | kicker, headline, introduction (light markdown), key figures, chapters (tabs or scrolling) with the extent captured from the canvas and their visible layers, sources |
-| 04 Basemap | keyless basemaps (IGN Géoplateforme, OpenFreeMap) or your own (XYZ, WMTS, MapLibre style), hidden labels, greyscale, opacity, area of interest (outline + veil), initial view, zooms |
+| 04 Basemap | keyless basemaps (IGN Géoplateforme, OpenFreeMap) or your own (XYZ, WMTS, MapLibre style), hidden labels, greyscale, opacity, area of interest (outline + veil), initial view, zooms, map locked to its extent |
 | 05 Publish | site language (English or French), local preview, export, summary (layers, features, size), translation and size warnings |
+
+The **Configuration** button of the header saves all these settings to a `.json` file and loads them back, in the same
+project or in another one: layers are matched by identifier, then by name.
 
 ### Map tools (each one can be switched off)
 
-Search the data · fullscreen · initial view · my location · scale bar · rotation and compass · name on hover ·
-Ctrl + scroll for embedded maps · distance and area measurement · attribute table (filter, sort, CSV) ·
+Search the data · address search (IGN for France, OpenStreetMap for the world) · filters by value, number, date or text · fullscreen · initial view · my location · scale bar · rotation and compass · name on hover ·
+Ctrl + scroll for embedded maps · distance and area measurement (right-click to finish, the shape stays until its × is clicked) · attribute table (filter, sort, CSV) ·
 share the view and iframe embed code · PNG export · print · coordinates under the cursor · QGIS project bookmarks ·
 overview mini-map · globe.
 
@@ -94,7 +97,10 @@ overview mini-map · globe.
 - Symbols MapLibre cannot draw (SVG, font markers, marker lines, hatches, arrows, pattern fills) are drawn by QGIS as PNG icons or patterns.
 - Map-unit sizes follow the zoom; data-defined properties are evaluated per feature at export.
 - Gradients are painted by QGIS into a Web Mercator image placed under the layer.
-- Still approximated, with a warning: markers on vertices and point clusters.
+- Clusters: nearby points are grouped in numbered circles; a click zooms in.
+- Raster layers: WMS, WMTS and XYZ services are used live (WMS can be queried on click), local rasters are drawn by QGIS
+  into an image with their style and legend. PubMap tests each service and warns if it refuses other sites.
+- Still approximated, with a warning: markers on vertices.
 
 ## The exported site
 
@@ -106,31 +112,61 @@ Free hosting: Cloudflare Pages (drag and drop the folder) or `npx wrangler pages
 
 ## Install
 
-**From QGIS**: Plugins → Manage and Install Plugins → Settings → tick “Show also experimental plugins”, then search
-for **PubMap**. It appears in the **Web** menu and on the Web toolbar.
+Requires **QGIS 3.40 or later** (Qt 5), nothing else. Once enabled, PubMap appears in the **Web** menu and on the Web toolbar.
 
-**From the source** (development):
+### From QGIS (Windows, Linux, macOS)
+
+Available once PubMap is accepted in the official plugin repository: Plugins → Manage and Install Plugins → Settings →
+tick “Show also experimental plugins”, then search for **PubMap**.
+
+### Windows, from GitHub
+
+1. On the [repository page](https://github.com/sphaxyycode/pubmap), click **Code → Download ZIP**, then right-click the
+   downloaded file → **Extract All**.
+2. In QGIS: Settings → User Profiles → **Open Active Profile Folder**. In the window that opens, go to `python`, then
+   `plugins` (create these folders if they do not exist). The usual path is
+   `%APPDATA%\QGIS\QGIS3\profiles\default\python\plugins`.
+3. Copy the **`pubmap`** folder found *inside* `pubmap-main` into `plugins`. You should end up with
+   `plugins\pubmap\metadata.txt`.
+4. Restart QGIS, then tick **PubMap** in Plugins → Manage and Install Plugins → Installed.
+
+To update, close QGIS and replace the `pubmap` folder with the new one.
+
+> “Install from ZIP” does not work with the file downloaded from GitHub: it holds the whole repository, not just the plugin.
+
+With Git, in PowerShell (updates then take a simple `git pull`, no administrator rights needed):
+
+```powershell
+git clone https://github.com/sphaxyycode/pubmap.git
+$plugins = "$env:APPDATA\QGIS\QGIS3\profiles\default\python\plugins"
+New-Item -ItemType Directory -Force $plugins
+New-Item -ItemType Junction -Path "$plugins\pubmap" -Target "$PWD\pubmap\pubmap"
+```
+
+### Linux, from GitHub
 
 ```bash
 git clone https://github.com/sphaxyycode/pubmap.git
+mkdir -p ~/.local/share/QGIS/QGIS3/profiles/default/python/plugins
 ln -s "$PWD/pubmap/pubmap" ~/.local/share/QGIS/QGIS3/profiles/default/python/plugins/pubmap
 ```
 Then restart QGIS and enable **PubMap** in Plugins → Manage and Install Plugins.
 
-Requires QGIS 3.40 or later (Qt 5). QGIS 4 and Windows have not been tested yet: reports are welcome in the
+PubMap is developed and tested on Linux. Windows and QGIS 4 have not been tested yet: reports are welcome in the
 [issues](https://github.com/sphaxyycode/pubmap/issues).
 
 ## Privacy and network
 
-The plugin sends nothing anywhere: the preview server listens on 127.0.0.1 only and the export is written to a folder
-you choose. The exported site loads its basemap tiles from the provider you picked (IGN Géoplateforme, OpenFreeMap or
-your own URL). IGN basemaps mainly cover France.
+The plugin never sends your data: the preview server listens on 127.0.0.1 only and the export is written to a folder
+you choose; at export time it requests one test image from each WMS, WMTS or XYZ service you publish. The exported site loads its basemap tiles from the provider you picked (IGN Géoplateforme, OpenFreeMap or
+your own URL), and the images of the WMS, WMTS or XYZ layers you publish from their servers. If you turn on the address
+search (off by default), what the visitor types is sent to the service you chose: IGN or OpenStreetMap. IGN basemaps mainly cover France.
 
 ## Tests (offscreen)
 
 ```bash
 QT_QPA_PLATFORM=offscreen python3 tests/test_export.py          # exports tests/data/demo.qgs and checks the site
-QT_QPA_PLATFORM=offscreen python3 tests/test_features.py        # diagrams, accents, default basemap, legend switches
+QT_QPA_PLATFORM=offscreen python3 tests/test_features.py        # diagrams, accents, filters, clusters, rasters, configuration files
 QT_QPA_PLATFORM=offscreen python3 tests/fidelity.py render <project.qgz> <site_dir> <qgis.png>
 python3 docs/showcase/fetch_reunion.py                           # downloads the open data of the README map
 python3 docs/showcase/render.py                                  # rebuilds the README pictures (QGIS + Chrome)

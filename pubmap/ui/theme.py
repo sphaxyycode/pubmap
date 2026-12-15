@@ -147,6 +147,10 @@ def stylesheet(accent):
     QPushButton#primary:hover {{ background: {QColor(a).lighter(112).name()}; }}
     QPushButton#ghost {{ background: transparent; border: 1px solid {LINE}; font-family: "{title}"; font-weight: 600; font-size: 14px; padding: 8px 16px; }}
     QPushButton#ghost:hover {{ border-color: {a}; color: {a}; }}
+    QPushButton#ghost::menu-indicator {{ image: none; width: 0; }}
+    QMenu {{ background: {SURFACE}; border: 1px solid {LINE}; padding: 6px; }}
+    QMenu::item {{ padding: 8px 18px; border-radius: 6px; color: {TEXT}; }}
+    QMenu::item:selected {{ background: {a}; color: {on}; }}
     QPushButton#seg {{ background: {SURFACE2}; border: 1px solid {LINE}; border-radius: 0; padding: 6px 12px; color: {MUTED}; }}
     QPushButton#seg[first="true"] {{ border-top-left-radius: 8px; border-bottom-left-radius: 8px; }}
     QPushButton#seg[last="true"] {{ border-top-right-radius: 8px; border-bottom-right-radius: 8px; }}
