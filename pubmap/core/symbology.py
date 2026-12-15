@@ -134,7 +134,7 @@ def to_px(value, unit):
 
 
 # ---------------------------------------------------------------------------------------------- map units
-def _unit_kind(unit):
+def unit_kind(unit):
     """'map' (map units), 'meters' (metres at scale) or None (fixed size on screen)."""
     ru = getattr(Qgis, "RenderUnit", None)
     if ru is not None:
@@ -153,17 +153,21 @@ def _unit_kind(unit):
 MPP0 = 78271.517  # metres per CSS pixel at zoom 0 at the equator (MapLibre 512 px tiles)
 
 
-def _zoom_scaled(meters_expr, lat):
-    """Size in metres -> pixels depending on zoom: px = m · 2^z / (MPP0 · cos φ)."""
+def _zoom_scaled(meters_expr, lat, icon=False):
+    """Size in metres -> pixels depending on zoom: px = m · 2^z / (MPP0 · cos φ).
+
+    icon: one stop per zoom level, because MapLibre caps a data-driven icon size at each stop."""
     k = 1 / (MPP0 * max(math.cos(math.radians(lat)), 0.05))
     if isinstance(meters_expr, (int, float)):
         return ["interpolate", ["exponential", 2], ["zoom"], 0, meters_expr * k, 24, meters_expr * k * 2 ** 24]
+    if icon:
+        return ["interpolate", ["exponential", 2], ["zoom"]] + [x for z in range(25) for x in (z, ["*", meters_expr, k * 2 ** z])]
     return ["interpolate", ["exponential", 2], ["zoom"], 0, ["*", meters_expr, k], 24, ["*", meters_expr, k * 2 ** 24]]
 
 
 def size_value(T, value, unit, dd_name=None, minimum=0.0):  # noqa: C901
     """Size (width, radius…): number of pixels, or a zoom expression if the unit is geographic."""
-    uk = _unit_kind(unit)
+    uk = unit_kind(unit)
     if uk is None:
         base = max(to_px(value, unit), minimum)
         return _num(dd_name, base) if dd_name else base
@@ -174,7 +178,7 @@ def size_value(T, value, unit, dd_name=None, minimum=0.0):  # noqa: C901
 
 
 def _dd_conv(unit):
-    return "num" if _unit_kind(unit) else "px"
+    return "num" if unit_kind(unit) else "px"
 
 
 # ---------------------------------------------------------------------------------------------- images
@@ -233,7 +237,7 @@ def map_unit_size(symbol):
     """Largest size expressed in map units within a marker symbol (0 if none)."""
     best = 0.0
     for sl in symbol.symbolLayers():
-        if hasattr(sl, "sizeUnit") and _unit_kind(sl.sizeUnit()) and hasattr(sl, "size"):
+        if hasattr(sl, "sizeUnit") and unit_kind(sl.sizeUnit()) and hasattr(sl, "size"):
             best = max(best, sl.size())
     return best
 
@@ -361,12 +365,16 @@ class _T:
         try:
             from qgis.core import QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsProject, QgsUnitTypes
             ext = layer.extent()
-            if not ext.isEmpty():
+            if not ext.isNull():  # (a row of points has an extent without a height: still a valid centre)
                 ct = QgsCoordinateTransform(layer.crs(), QgsCoordinateReferenceSystem("EPSG:4326"), QgsProject.instance())
                 self.lat = ct.transform(ext.center()).y()
-            mu = layer.crs().mapUnits()
+            crs = QgsProject.instance().crs()  # "map units" are those of the map, not of the layer
+            if not crs.isValid():
+                crs = layer.crs()
             meters = getattr(getattr(Qgis, "DistanceUnit", None), "Meters", None) or QgsUnitTypes.DistanceMeters
-            self.mu2m = QgsUnitTypes.fromUnitToUnitFactor(mu, meters)
+            self.mu2m = QgsUnitTypes.fromUnitToUnitFactor(crs.mapUnits(), meters)
+            if crs.authid() in ("EPSG:3857", "EPSG:900913"):  # a Web Mercator unit shrinks with latitude
+                self.mu2m *= math.cos(math.radians(self.lat))
         except Exception:  # noqa: BLE001
             pass
 
@@ -417,7 +425,7 @@ def _enabled_filter(T, sl):
 def _simple_line(T, sl, factor):
     if sl.penStyle() == NO_PEN:
         return None
-    w = to_px(sl.width(), sl.widthUnit()) if sl.width() > 0 and not _unit_kind(sl.widthUnit()) else 1
+    w = to_px(sl.width(), sl.widthUnit()) if sl.width() > 0 and not unit_kind(sl.widthUnit()) else 1
     wn = T.dd(sl, P_SWIDTH, _dd_conv(sl.widthUnit()), sl.widthUnit())
     cn = T.dd(sl, P_STROKE, "color")
     width = size_value(T, sl.width(), sl.widthUnit(), wn, 0.15) if sl.width() > 0 else _num(wn, 1)
@@ -510,10 +518,10 @@ def _marker_icon_part(T, symbol, factor):
             continue
         sn = T.dd(sl, P_SIZE, _dd_conv(sl.sizeUnit()), sl.sizeUnit())
         if sn:
-            base = max(sl.size() if _unit_kind(sl.sizeUnit()) else to_px(sl.size(), sl.sizeUnit()), 0.0001)
+            base = max(sl.size() if unit_kind(sl.sizeUnit()) else to_px(sl.size(), sl.sizeUnit()), 0.0001)
             ratio = ["/", _num(sn, base), base]
             if scale is not None:
-                scale = _zoom_scaled(["*", ratio, mupp * T.mu2m * RATIO], T.lat)
+                scale = _zoom_scaled(["*", ratio, mupp * T.mu2m * RATIO], T.lat, icon=True)
             else:
                 layout["icon-size"] = ratio
             break
@@ -555,7 +563,7 @@ def _circle_part(T, sl, factor):
              "circle-radius": _half(diameter),
              "circle-stroke-color": _col(oc, css_color(sl.strokeColor(), factor)),
              "circle-stroke-width": 0 if sl.strokeStyle() == NO_PEN else size_value(T, sl.strokeWidth(), sl.strokeWidthUnit(), None, 0.5)}
-    r = to_px(sl.size(), sl.sizeUnit()) / 2 if not _unit_kind(sl.sizeUnit()) else 8
+    r = to_px(sl.size(), sl.sizeUnit()) / 2 if not unit_kind(sl.sizeUnit()) else 8
     T.unsupported_dd(sl, {P_SIZE, P_FILL, P_STROKE, P_ENABLED})
     return {"type": "circle", "paint": paint, "size": r * 2}
 
@@ -989,6 +997,13 @@ def translate(layer, display_name):
     return {"kind": kind, "parts": parts, "filter": filt, "legend": legend, "fields": fields_used,
             "warnings": T.warnings, "images": T.images, "computed": T.computed, "keyed": T.keyed,
             "overlay": T.overlay}
+
+
+def diagrams_of(layer, scale_to_zoom=None):
+    """QGIS diagrams of a layer (see diagrams.py)."""
+    from .diagrams import Diagrams
+    T = _T(layer)
+    return Diagrams(layer, scale_to_zoom, T.lat, T.mu2m)
 
 
 def _s(v):

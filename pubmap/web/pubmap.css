@@ -84,7 +84,21 @@ body { font-family: var(--font-body); font-size: var(--body-size); color: var(--
 #pm-credits:not(.plein) { display: none; }
 #pm-credits summary { cursor: pointer; color: var(--text); font-weight: 600; margin-bottom: 6px; }
 #pm-pied { margin-top: 14px; font-size: .84em; color: var(--muted); }
-.pm-genere { font-size: 11px; color: var(--muted); opacity: .7; margin-top: 18px; }
+.pm-genere { font-size: 11px; color: var(--muted); opacity: .8; margin-top: 18px; }
+.pm-genere a { color: inherit; text-underline-offset: 2px; }
+.pm-genere a:hover { color: var(--accent); }
+.pm-github svg { vertical-align: -2px; }
+
+/* Layer switches inside the legend */
+.couches-legende #pm-legende { border-top: 1px solid var(--trait); padding-top: 12px; }
+.pm-leg-couche { margin-bottom: 4px; }
+.pm-leg-couche .pm-interrupteur > span:last-child { font-weight: 600; }
+.pm-fixe { cursor: default; }
+.pm-leg-corps { margin: 1px 0 9px 40px; }
+.pm-fixe + .pm-zoomer { margin-left: auto; }
+.pm-leg-couche.eteinte .pm-leg-corps { display: none; }
+.pm-leg-couche.eteinte .pm-interrupteur > span, .pm-leg-couche.eteinte .pm-interrupteur > svg { opacity: .55; }
+.couches-legende.mode-defilement #pm-legende { max-height: 42vh; overflow-y: auto; scrollbar-width: thin; }
 
 /* ---------- Layouts ---------- */
 .layout-gauche #pm-panneau, .layout-droite #pm-panneau { width: var(--panel-width); flex: none; box-shadow: var(--shadow); }
@@ -167,7 +181,7 @@ body { font-family: var(--font-body); font-size: var(--body-size); color: var(--
 .pm-fonds-liste button.actif { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 
 /* Layers: groups, download, out of zoom range */
-#pm-calques h3 { font: 600 .78em/1.2 var(--font-body); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; }
+#pm-calques h3, .pm-liste-titre { font: 600 .78em/1.2 var(--font-body); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; }
 .pm-calque { display: flex; align-items: center; gap: 6px; }
 .pm-calque .pm-interrupteur { flex: 1; min-width: 0; }
 .pm-interrupteur span { min-width: 0; }
@@ -247,6 +261,7 @@ body { font-family: var(--font-body); font-size: var(--body-size); color: var(--
   #pm-onglets, #pm-calques, #pm-fonds, #pm-poignee, .maplibregl-control-container, .pm-coords, .pm-mesure, .pm-partage, .pm-table { display: none !important; }
   #pm-carte { height: auto; }
   #pm-carte canvas, .maplibregl-marker { display: none !important; }
+  .pm-leg-couche.eteinte, .pm-leg-couche .pm-interrupteur i, .pm-zoomer, .pm-dl, .pm-plier { display: none !important; }
   #pm-impression { display: block; width: 100%; height: auto; page-break-inside: avoid; }
 }
 

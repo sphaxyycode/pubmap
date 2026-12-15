@@ -20,7 +20,7 @@ const EN = {
   '⌘ + molette pour zoomer la carte': '⌘ + scroll to zoom the map',
   'Deux doigts pour déplacer la carte': 'Use two fingers to move the map',
   'Vue initiale': 'Initial view', 'Rechercher…': 'Search…', 'Rechercher dans la carte': 'Search the map',
-  'Fond de carte': 'Basemap', 'Couches': 'Layers',
+  'Fond de carte': 'Basemap', 'Couches': 'Layers', 'Légende': 'Legend', 'Code source sur GitHub': 'Source code on GitHub',
   'Télécharger les données (GeoJSON)': 'Download the data (GeoJSON)', 'Télécharger': 'Download',
   'Déplier ou replier': 'Expand or collapse', 'Un seul élément affiché à la fois': 'One item shown at a time', '1 à la fois': '1 at a time',
   'Zoomez pour afficher cette couche': 'Zoom in to show this layer', 'Dézoomez pour afficher cette couche': 'Zoom out to show this layer',
@@ -88,22 +88,26 @@ if (cfg.advanced?.css) {
 
 // ---------------------------------------------------------------- text (very light markdown, escaped)
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// French typography: no line starts with : ; ! ? » and none ends with «
+const typo = (s) => (LANG === 'fr' ? String(s ?? '').replace(/ ([:;!?»])/g, '\u00a0$1').replace(/« /g, '«\u00a0') : String(s ?? ''));
 function md(text) {
-  return esc(text).split(/\n{2,}/).filter((p) => p.trim()).map((p) => '<p>' + p
+  return esc(typo(text)).split(/\n{2,}/).filter((p) => p.trim()).map((p) => '<p>' + p
     .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\*(.+?)\*/g, '<i>$1</i>')
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+|#[^)\s]*)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
     .replace(/\n/g, '<br>') + '</p>').join('');
 }
 const M = cfg.meta;
-$('#pm-surtitre').textContent = M.kicker || '';
-$('#pm-titre').textContent = M.title || '';
+$('#pm-surtitre').textContent = typo(M.kicker);
+$('#pm-titre').textContent = typo(M.title);
 $('#pm-intro').innerHTML = md(M.intro);
 $('#pm-chiffres').innerHTML = cfg.figures.map((f) => `<div class="pm-chiffre"><strong>${esc(f.value)}</strong><span>${esc(f.label)}</span></div>`).join('');
 if (M.credits) {
   $('#pm-credits').classList.add('plein');
   $('#pm-credits .pm-texte').innerHTML = md(M.credits);
 }
-$('#pm-pied').innerHTML = (cfg.advanced?.html || '') + `<p class="pm-genere">${t('Carte réalisée avec')} ${esc(cfg.generator)} · MapLibre</p>`;
+$('#pm-pied').innerHTML = (cfg.advanced?.html || '') + `<p class="pm-genere">${t('Carte réalisée avec')} ${esc(cfg.generator)} · ` +
+  `<a href="https://maplibre.org/" target="_blank" rel="noopener">MapLibre</a>${cfg.projectUrl ? ` · <a class="pm-github" href="${esc(cfg.projectUrl)}" target="_blank" rel="noopener" title="${t('Code source sur GitHub')}">` +
+  '<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8"/></svg> GitHub</a>' : ''}</p>`;
 $('#pm-poignee').addEventListener('click', () => $('#pm-panneau').classList.toggle('ouvert'));
 if (L.panel === 'gauche' || L.panel === 'droite') {   // fold the panel on desktop: the map takes the whole screen
   const bt = document.createElement('button');
@@ -134,9 +138,15 @@ function rasterStyle(b) {
   return { version: 8, sources, layers };
 }
 const styleFor = (b) => (b.type === 'vector' ? b.url : rasterStyle(b));
-// Simplified vector basemaps: hide their labels and pictograms
-const epure = (layers, b) => (b.type === 'vector' && b.hideLabels
-  ? layers.map((l) => (l.type === 'symbol' ? { ...l, layout: { ...(l.layout || {}), visibility: 'none' } } : l)) : layers);
+// Vector basemaps: hide their labels and pictograms if asked, otherwise show place names in the site's
+// language (OpenFreeMap styles put the English name first: "Corsica", "Reunion" without its accent)
+const PLACE = ['coalesce', ['get', `name:${LANG}`], ...(LANG === 'en' ? [['get', 'name_en']] : []), ['get', 'name:latin'], ['get', 'name']];
+const labelLayout = (l, b) => {
+  if (b.type !== 'vector' || l.type !== 'symbol') return null;
+  if (b.hideLabels) return { visibility: 'none' };
+  return /"name(_en|:latin)"/.test(JSON.stringify(l.layout?.['text-field'] ?? '')) ? { 'text-field': PLACE } : null;
+};
+const epure = (layers, b) => layers.map((l) => { const x = labelLayout(l, b); return x ? { ...l, layout: { ...(l.layout || {}), ...x } } : l; });
 
 const V = cfg.view;
 const REDUIT = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -348,6 +358,8 @@ function padding() {
 }
 
 // ---------------------------------------------------------------- layers
+const COMBO = L.toggles === 'legende';
+const LISTE = COMBO ? '#pm-legende' : '#pm-calques';   // element holding the layer switches
 const ids = {};            // layer id -> MapLibre ids
 const markers = {};        // layer id -> HTML labels
 const visible = {};
@@ -356,12 +368,115 @@ const interactive = [];
 // Images (icons, patterns) drawn by QGIS at export; added again after a basemap change
 const IMGS = {};
 const putImage = (n) => { if (IMGS[n] && !map.hasImage(n)) map.addImage(n, IMGS[n].data, { pixelRatio: IMGS[n].ratio }); };
-map.on('styleimagemissing', (e) => putImage(e.id));
+map.setMissingStyleImageResolver((id) => (id.startsWith('dia|') ? putDiagram(id) : putImage(id)));   // (also after a basemap change)
 async function loadImages() {
   await Promise.all(Object.entries(cfg.images || {}).map(async ([n, im]) => {
     try { IMGS[n] = { data: (await map.loadImage(im.url)).data, ratio: im.ratio }; putImage(n); } catch (err) { console.error('[PubMap] image', n, err); }
   }));
 }
+
+// ---------------------------------------------------------------- QGIS diagrams (pie charts, histograms, stacked bars)
+// Each one is drawn on demand as an image: the name "dia|layer|feature" gives what to draw.
+const GEO = 128;   // size in pixels of the image of a diagram whose size is set in ground units
+const diaScale = (d, p) => (d.geo ? GEO / Math.max(p._dw, p._dh) : 1);
+function drawDiagram(d, p) {
+  const k = diaScale(d, p), w = p._dw * k, h = p._dh * k, v = p._d, ratio = 2;
+  const sum = v.reduce((s, x) => s + x, 0), max = Math.max(...v, 0);
+  const upright = d.orient === 'up' || d.orient === 'down', long = upright ? h : w;
+  const neg = d.type === 'bars' && max > 0 ? (Math.max(0, -Math.min(...v)) * long) / max : 0;
+  const m = Math.ceil(d.width + neg + 1);           // same margin on every side: the centre stays the centre
+  const c = document.createElement('canvas');
+  c.width = Math.min(1024, Math.ceil((w + 2 * m) * ratio)); c.height = Math.min(1024, Math.ceil((h + 2 * m) * ratio));
+  const g = c.getContext('2d');
+  g.scale(ratio, ratio); g.translate(m, m);
+  g.strokeStyle = d.stroke; g.lineWidth = d.width; g.lineJoin = 'miter';
+  const box = (x, y, bw, bh, i) => { g.beginPath(); g.rect(x, y, bw, bh); g.fillStyle = d.colors[i] || '#999'; g.fill(); g.stroke(); };
+  if (d.type === 'pie') {
+    const r = w / 2, full = v.filter((x) => x).length === 1;
+    let a = ((p._da ?? d.start) * Math.PI) / 180;   // QGIS start angle, read clockwise from the east as canvas does
+    v.forEach((x, i) => {
+      if (!x || !sum) return;
+      const b = a + (x / sum) * 2 * Math.PI * (d.clockwise ? 1 : -1);
+      g.beginPath();
+      if (!full) g.moveTo(r, r);
+      g.arc(r, r, r, a, full ? a + 2 * Math.PI : b, !full && b < a);
+      g.closePath(); g.fillStyle = d.colors[i] || '#999'; g.fill(); g.stroke();
+      a = b;
+    });
+  } else if (d.type === 'bars') {
+    const f = max > 0 ? long / max : 0, bw = d.bar * k, step = bw + d.gap * k;
+    v.forEach((x, i) => {
+      const len = x * f, at = i * step;
+      if (d.orient === 'up') box(at, h, bw, -len, i);
+      else if (d.orient === 'down') box(at, 0, bw, len, i);
+      else if (d.orient === 'right') box(0, at, len, bw, i);
+      else box(w, at, -len, bw, i);
+    });
+  } else {
+    const order = v.map((x, i) => [x, i]).filter(([x]) => x).sort((a, b) => (a[0] > 0) - (b[0] > 0) || (a[0] < 0 ? b[1] - a[1] : a[1] - b[1]));
+    const tot = order.reduce((s, [x]) => s + Math.abs(x), 0), gap = d.gap * k, f = (long - gap * (order.length - 1)) / (tot || 1);
+    let at = 0;
+    for (const [x, i] of order) {
+      const len = Math.abs(x) * f;
+      if (d.orient === 'up') box(0, h - at - len, w, len, i);
+      else if (d.orient === 'down') box(0, at, w, len, i);
+      else if (d.orient === 'right') box(at, 0, len, h, i);
+      else box(w - at - len, 0, len, h, i);
+      at += len + gap;
+    }
+  }
+  if (d.axis) {
+    g.strokeStyle = d.axis.color; g.lineWidth = d.axis.width; g.beginPath();
+    const base = { up: [0, h, w, h, 0, 0], down: [0, 0, w, 0, 0, h], right: [0, 0, 0, h, w, 0], left: [w, 0, w, h, 0, 0] }[d.orient];
+    g.moveTo(base[4], base[5]); g.lineTo(base[0], base[1]);
+    if (d.orient === 'left') { g.moveTo(base[0], base[1]); }
+    g.lineTo(base[2], base[3]); g.stroke();
+  }
+  return { data: g.getImageData(0, 0, c.width, c.height), ratio };
+}
+const DIA = {};          // layer id -> features holding a diagram
+function putDiagram(name) {
+  const [, id, i] = name.split('|');
+  const p = DIA[id]?.[+i]?.properties;
+  if (!p || map.hasImage(name)) return;
+  const im = drawDiagram(byId[id].diagram, p);
+  map.addImage(name, im.data, { pixelRatio: im.ratio });
+}
+function addDiagrams(c, data) {
+  const d = c.diagram, pts = [];
+  DIA[c.id] = data.features;
+  data.features.forEach((f, i) => {
+    const p = f.properties;
+    const at = p._lab || (f.geometry?.type === 'Point' ? f.geometry.coordinates : f.geometry?.type === 'MultiPoint' ? f.geometry.coordinates[0] : null);
+    if (!p._d || !at) return;
+    const big = Math.max(p._dw, p._dh);
+    pts.push({ type: 'Feature', geometry: { type: 'Point', coordinates: at },
+      properties: { ...p, _di: i, _dm: big, _off: [p._dw / 2 + d.dist, -p._dh / 2 - d.dist] }   // above right, QGIS's first choice
+      });
+  });
+  if (!pts.length) return;
+  map.addSource(`dia-${c.id}`, { type: 'geojson', data: { type: 'FeatureCollection', features: pts } });
+  const mpp = 78271.517 * Math.max(Math.cos((d.lat * Math.PI) / 180), 0.05);
+  // one stop per zoom level: MapLibre caps the size of an icon at each stop
+  const size = (z) => ['*', ['get', '_dm'], 2 ** z / (mpp * GEO)];
+  const lid = `${c.id}-diagrammes`;
+  const lo = [c.minzoom, d.minzoom].filter((z) => z != null), hi = [c.maxzoom, d.maxzoom].filter((z) => z != null);
+  add({ id: lid, type: 'symbol', source: `dia-${c.id}`, ...(c.filter ? { filter: c.filter } : {}),
+    ...(lo.length ? { minzoom: Math.max(...lo) } : {}), ...(hi.length ? { maxzoom: Math.min(...hi) } : {}),
+    layout: { visibility: visible[c.id] ? 'visible' : 'none', 'icon-image': ['concat', `dia|${c.id}|`, ['get', '_di']],
+      'icon-allow-overlap': d.all, 'icon-ignore-placement': d.all, 'icon-padding': 0, 'symbol-sort-key': ['-', ['get', '_dm']],
+      ...(d.geo ? { 'icon-size': ['interpolate', ['exponential', 2], ['zoom'], ...Array.from({ length: 25 }, (_, z) => [z, size(z)]).flat()] } : {}),
+      ...(d.beside && !d.geo ? { 'icon-offset': ['array', 'number', 2, ['get', '_off']] } : {}) },
+    paint: fade('symbol', {}, c.opacity) });
+  ids[c.id].push(lid);
+  interactive.unshift(lid);
+}
+// Features under the pointer; a diagram stands for the feature it describes
+function under(point) {
+  return map.queryRenderedFeatures(point, { layers: interactive.filter((l) => map.getLayer(l)) })
+    .map((f) => (f.source.startsWith('dia-') ? { layer: f.layer, source: `src-${f.source.slice(4)}`, id: f.properties._di, properties: f.properties } : f));
+}
+
 const add = (def) => map.addLayer({ ...def, metadata: { pm: 1 } });
 
 // Layer opacity: multiplies the opacities of each type (keeps the zoom interpolation at the top)
@@ -395,10 +510,10 @@ function switchBase(id) {
   map.once('style.load', () => Object.keys(IMGS).forEach(putImage));
 }
 
+map.once('style.load', () => {
+  for (const l of map.getStyle().layers) Object.entries(labelLayout(l, B) || {}).forEach(([k, v]) => map.setLayoutProperty(l.id, k, v));
+});
 map.on('load', async () => {
-  if (B.type === 'vector' && B.hideLabels) {
-    for (const l of map.getStyle().layers) if (l.type === 'symbol') map.setLayoutProperty(l.id, 'visibility', 'none');
-  }
   await loadImages();
   const failed = [];
   const datas = await Promise.all(cfg.layers.map((c) => fetch(c.file)
@@ -504,13 +619,20 @@ map.on('load', async () => {
         el.className = 'pm-etiquette';
         el.textContent = f.properties[c.label];
         // a point's label sits beside its symbol, as in QGIS; an area's label sits at its centre
-        const m = new maplibregl.Marker(isPoint ? { element: el, anchor: 'left', offset: [8, 0] } : { element: el }).setLngLat(pt);
+        const p = f.properties, dia = c.diagram && p._d;   // with a diagram, the label goes under it
+        const at = dia ? { anchor: 'top', offset: [0, (c.diagram.geo || c.diagram.beside ? 4 : p._dh / 2) + 4] }
+          : isPoint ? { anchor: 'left', offset: [8, 0] } : { anchor: 'center', offset: [0, 0] };
+        const m = new maplibregl.Marker({ element: el, ...at }).setLngLat(pt);
+        m._at = at;
         m._rang = emprise(f.geometry);   // large features first
         if (c.visible) m.addTo(map);
         return m;
       }).filter(Boolean).sort((a, b) => b._rang - a._rang);
     }
   });
+
+  // Diagrams above every layer, as in QGIS (the first layer of the list on top)
+  [...cfg.layers].reverse().forEach((c) => { if (c.diagram) addDiagrams(c, datas[cfg.layers.indexOf(c)]); });
 
   // Outline of the area of interest, above everything
   if (terr) {
@@ -553,7 +675,9 @@ function declutter() {
       const el = m.getElement();
       const p = map.project(m.getLngLat());
       const w = el.offsetWidth + 6, h = el.offsetHeight + 4;
-      const box = [p.x - w / 2, p.y - h / 2, p.x + w / 2, p.y + h / 2];
+      const { anchor, offset } = m._at;
+      const x = p.x + offset[0] + (anchor === 'left' ? w / 2 : 0), y = p.y + offset[1] + (anchor === 'top' ? h / 2 : 0);
+      const box = [x - w / 2, y - h / 2, x + w / 2, y + h / 2];
       const hit = placed.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]);
       el.style.visibility = hit ? 'hidden' : 'visible';
       if (!hit) placed.push(box);
@@ -566,11 +690,12 @@ function setVisible(id, on) {
   (ids[id] || []).forEach((l) => map.setLayoutProperty(l, 'visibility', on ? 'visible' : 'none'));
   (markers[id] || []).forEach((m) => (on ? m.addTo(map) : m.remove()));
   if (markers[id]) requestAnimationFrame(declutter);
-  const cb = document.querySelector(`#pm-calques input[data-id="${id}"]`);
+  const cb = document.querySelector(`${LISTE} input[data-id="${id}"]`);
   if (cb) cb.checked = on;
 }
 
 // ---------------------------------------------------------------- interface: layers, legend
+// "toggles": switches in their own list ("separe") or beside each legend entry ("legende")
 function buildBases() {
   if (BASES.length < 2) return;
   const el = document.createElement('div');
@@ -624,7 +749,7 @@ function enforceExclusive(nodes) {
 }
 function syncGroups() {
   GROUPS.forEach((g, k) => {
-    const cb = document.querySelector(`#pm-calques input[data-g="${k}"]`);
+    const cb = document.querySelector(`${LISTE} input[data-g="${k}"]`);
     if (!cb) return;
     const ids = idsOf(g), n = ids.filter((id) => visible[id]).length;
     cb.checked = n > 0;
@@ -638,10 +763,14 @@ function buildToggles() {
     if (parent) PARENT.set(n, parent);
     if (typeof n === 'string') {
       const c = byId[n];
-      if (!c || !c.toggle) return '';
+      if (!c || !(c.toggle || (COMBO && hasLegend(c)))) return '';
       const dl = c.download ? `<a class="pm-dl" href="${c.file}" download="${c.id}.geojson" title="${t('Télécharger les données (GeoJSON)')}" aria-label="${t('Télécharger')} ${esc(c.name)}">↓</a>` : '';
       const zm = `<button type="button" class="pm-zoomer" data-z="${c.id}" title="${t('Zoomer sur la couche')}" aria-label="${t('Zoomer sur')} ${esc(c.name)}"></button>`;
-      return `<div class="pm-calque" data-row="${c.id}"><label class="pm-interrupteur"><input type="checkbox" data-id="${c.id}" ${visible[c.id] ? 'checked' : ''}><i></i><span>${esc(c.name)}</span></label>${zm}${dl}</div>`;
+      const sole = COMBO && hasLegend(c) && soleItem(c);   // a single symbol sits on the same line as the name
+      const name = `${sole ? swatch(sole) : ''}<span>${esc(c.name)}</span>`;
+      const row = `<div class="pm-calque" data-row="${c.id}">${c.toggle
+        ? `<label class="pm-interrupteur"><input type="checkbox" data-id="${c.id}" ${visible[c.id] ? 'checked' : ''}><i></i>${name}</label>` : `<div class="pm-interrupteur pm-fixe">${name}</div>`}${zm}${dl}</div>`;
+      return COMBO ? `<div class="pm-leg-couche" data-bloc="${c.id}">${row}${hasLegend(c) && (!sole || diaItems(c).length) ? `<div class="pm-leg-corps">${legendBody(c, sole ? diaItems(c) : null)}</div>` : ''}</div>` : row;
     }
     const k = GROUPS.push(n) - 1;
     const inner = n.children.map((ch) => render(ch, n)).join('');
@@ -654,8 +783,9 @@ function buildToggles() {
   enforceExclusive(TREE);
   const html = TREE.map((n) => render(n, null)).join('');
   if (!html) return;
-  const box = $('#pm-calques');
-  box.innerHTML = `<h3>${t('Couches')}</h3>${html}`;
+  const box = $(LISTE);
+  if (COMBO) document.body.classList.add('couches-legende');
+  box.innerHTML = `<h3 class="pm-liste-titre">${t(COMBO ? 'Légende' : 'Couches')}</h3>${html}`;
   syncGroups();
   box.addEventListener('click', (e) => {
     const z = e.target.closest('.pm-zoomer');
@@ -729,13 +859,21 @@ function circlesLegend(lg) {
   return `<div class="pm-leg-cercles"><svg width="${w}" height="${h}" style="color:var(--muted)">${circles}</svg></div>`;
 }
 
+const diaItems = (c) => (c.diagram?.legend || []).map((it) => ({ ...it, kind: 'fill', stroke: c.diagram.stroke, width: 0.8 }));
+const hasLegend = (c) => c.inLegend && (c.legend.type === 'circles' || c.legend.items.length > 0 || diaItems(c).length > 0);
+const soleItem = (c) => (c.legend.type !== 'circles' && c.legend.items.length === 1 && c.legend.items[0].label === c.name ? c.legend.items[0] : null);
+const legendBody = (c, only = null) => (c.legend.type === 'circles' ? circlesLegend(c.legend) : '') +
+  (only || [...(c.legend.items || []), ...diaItems(c)]).map((it) => `<div class="pm-leg-ligne">${swatch(it)}<span>${esc(it.label)}</span></div>`).join('');
+
 function buildLegend() {
-  $('#pm-legende').innerHTML = cfg.layers.filter((c) => c.inLegend && visible[c.id] && (c.legend.type === 'circles' || c.legend.items.length)).map((c) => {
-    const lg = c.legend;
-    const body = lg.type === 'circles' ? circlesLegend(lg)
-      : lg.items.map((it) => `<div class="pm-leg-ligne">${swatch(it)}<span>${esc(it.label)}</span></div>`).join('');
-    const titre = lg.type === 'circles' || lg.items.length > 1 ? `<h3>${esc(c.name)}</h3>` : '';
-    return `<div class="pm-leg-bloc">${titre}${body}</div>`;
+  if (COMBO) {   // the legend is drawn once with its switches: only fold what is off
+    document.querySelectorAll('.pm-leg-couche').forEach((el) => el.classList.toggle('eteinte', !visible[el.dataset.bloc]));
+    return;
+  }
+  $('#pm-legende').innerHTML = cfg.layers.filter((c) => visible[c.id] && hasLegend(c)).map((c) => {
+    const n = (c.legend.items || []).length + diaItems(c).length;
+    const titre = c.legend.type === 'circles' || n > 1 ? `<h3>${esc(c.name)}</h3>` : '';
+    return `<div class="pm-leg-bloc">${titre}${legendBody(c)}</div>`;
   }).join('');
 }
 
@@ -794,7 +932,7 @@ function bindInteractions() {
   let hovered = null;
   const bulle = TL.hover ? new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: 'pm-bulle', offset: 14, maxWidth: '260px' }) : null;
   map.on('mousemove', (e) => {
-    const f = map.queryRenderedFeatures(e.point, { layers: interactive.filter((l) => map.getLayer(l)) })[0];
+    const f = under(e.point)[0];
     if (hovered && (!f || f.id !== hovered.id || f.source !== hovered.source)) {
       map.setFeatureState(hovered, { hover: false });
       hovered = null;
@@ -812,7 +950,7 @@ function bindInteractions() {
   map.getCanvas().addEventListener('mouseleave', () => bulle && bulle.remove());
   map.on('click', (e) => {
     if (measure.active) return;
-    const all = map.queryRenderedFeatures(e.point, { layers: interactive.filter((l) => map.getLayer(l)) });
+    const all = under(e.point);
     if (!all.length) return;
     if (bulle) bulle.remove();
     const seen = new Set(), list = [];
@@ -826,7 +964,7 @@ function bindInteractions() {
   });
 }
 
-const norm = (t) => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const norm = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae');
 function bbox(g) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const walk = (a) => { if (typeof a[0] === 'number') { x0 = Math.min(x0, a[0]); x1 = Math.max(x1, a[0]); y0 = Math.min(y0, a[1]); y1 = Math.max(y1, a[1]); } else a.forEach(walk); };
@@ -1123,7 +1261,7 @@ function openTable() {
       if (vue.checked) { const b = bbox(f.geometry); if (!b || b[2] < bb.getWest() || b[0] > bb.getEast() || b[3] < bb.getSouth() || b[1] > bb.getNorth()) return false; }
       return true;
     });
-    if (sortKey) shown.sort((a, b) => { const x = a.properties[sortKey], y = b.properties[sortKey]; return (x == null) - (y == null) || (x > y ? 1 : x < y ? -1 : 0) * sortDir; });
+    if (sortKey) shown.sort((a, b) => { const x = a.properties[sortKey], y = b.properties[sortKey]; return (x == null) - (y == null) || (typeof x === 'string' && typeof y === 'string' ? x.localeCompare(y, LANG, { numeric: true }) : x > y ? 1 : x < y ? -1 : 0) * sortDir; });
     count.textContent = `${fmt.format(shown.length)} / ${fmt.format(data.features.length)}`;
     const head = fields.map((x) => `<th data-k="${esc(x.name)}" class="${sortKey === x.name ? (sortDir > 0 ? 'asc' : 'desc') : ''}">${esc(x.label)}</th>`).join('');
     const lines = shown.slice(0, 500).map((f, i) => `<tr data-i="${i}">${fields.map((x) => {

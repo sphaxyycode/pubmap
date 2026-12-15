@@ -10,7 +10,7 @@ from qgis.core import QgsProject
 from ..i18n import tr
 
 SCOPE, KEY = "pubmap", "config"
-VERSION = 1
+VERSION = 2
 
 FONTS = {
     # id: (display name, CSS family, fallback stack, category)
@@ -45,6 +45,7 @@ PRESETS = {
 }
 
 LAYOUTS = [("gauche", tr("Gauche")), ("droite", tr("Droite")), ("flottant", tr("Flottant")), ("bas", tr("Bas")), ("minimal", tr("Minimal"))]
+TOGGLES = [("separe", tr("Liste à part")), ("legende", tr("Dans la légende"))]
 MOBILE = [("tiroir", tr("Tiroir")), ("pile", tr("Empilé"))]
 STORY_MODES = [("onglets", tr("Onglets")), ("defilement", tr("Défilement")), ("aucun", tr("Aucun"))]
 SHADOWS = [("aucune", tr("Aucune")), ("douce", tr("Douce")), ("forte", tr("Forte"))]
@@ -57,7 +58,7 @@ def default_config():
         "version": VERSION,
         "layers": {},          # QGIS layer id -> settings
         "theme": theme,
-        "layout": {"panel": "gauche", "width": 380, "mobile": "tiroir", "folders": True},
+        "layout": {"panel": "gauche", "width": 380, "mobile": "tiroir", "folders": True, "toggles": "separe"},
         "groups": {},          # QGIS group path ("A / B") -> settings
         "tools": {"fullscreen": True, "geolocate": False, "search": True, "scale": True, "home": True,
                   "hover": False, "compass": False, "cooperative": False, "measure": True, "table": True,
@@ -67,7 +68,7 @@ def default_config():
             "kicker": "", "title": "", "intro": "", "figures": [], "credits": "",
             "mode": "onglets", "chapters": [],
         },
-        "basemap": {"id": "ign-hydro", "hideLabels": True, "opacity": 1.0, "grey": False},
+        "basemap": {"id": "ofm-positron", "hideLabels": False, "opacity": 1.0, "grey": False},
         "territory": {"layer": None, "outline": "#1d2321", "width": 2.0, "mask": 0.6},
         "view": {"source": "canevas", "bounds": None, "minZoom": 3, "maxZoom": 18},
         "publish": {"folder": "", "name": "ma-carte", "precision": 5},
@@ -101,7 +102,7 @@ def layer_defaults(layer):
         "prop": {"field": None, "rmax": 28, "color": "#3b4994", "stroke": "#ffffff"},
         "popup": {"title": title, "fields": popup},
         "label": label_field, "visible": True, "toggle": True, "legend": True, "simplify": 0,
-        "opacity": 100, "minzoom": None, "maxzoom": None, "download": False,
+        "opacity": 100, "minzoom": None, "maxzoom": None, "download": False, "diagrams": True,
     }
 
 
@@ -140,13 +141,24 @@ def _merge(base, extra):
     return base
 
 
+def _basemap_untouched(b):
+    """True if the basemap saved by a version 1 project is still its default ("choices" is only written on a click)."""
+    b = b or {}
+    return ("choices" not in b and b.get("id", "ign-hydro") == "ign-hydro" and b.get("hideLabels", True) is True
+            and b.get("opacity", 1.0) == 1.0 and not b.get("grey") and not (b.get("custom") or {}).get("url"))
+
+
 def load(project=None):
     project = project or QgsProject.instance()
     raw, ok = project.readEntry(SCOPE, KEY, "")
     cfg = default_config()
     if ok and raw:
         try:
-            _merge(cfg, json.loads(raw))
+            stored = json.loads(raw)
+            if stored.get("version", 1) < 2 and _basemap_untouched(stored.get("basemap")):
+                stored.pop("basemap", None)  # never chosen by the user: the current default applies
+            _merge(cfg, stored)
+            cfg["version"] = VERSION
         except ValueError:
             pass
     return cfg

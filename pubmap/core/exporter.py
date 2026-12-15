@@ -8,6 +8,8 @@ from qgis.core import (
     QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsFeatureRequest, QgsGeometry, QgsProject,
 )
 
+from .text import LOST, clean
+
 WGS84 = QgsCoordinateReferenceSystem("EPSG:4326")
 
 
@@ -32,6 +34,17 @@ def _value(v):
         except TypeError:
             return v.toString()
     return str(v)
+
+
+def _clean_value(v, accents):
+    if not isinstance(v, str) or v.isascii():
+        return v
+    out = clean(v)
+    if LOST in out:
+        accents["lost"] = accents.get("lost", 0) + 1
+    elif len(out) < len(v) and any(c in v for c in "ÃÂâ"):
+        accents["fixed"] = accents.get("fixed", 0) + 1
+    return out
 
 
 def _transform(layer):
@@ -82,12 +95,15 @@ def _convert(value, conv, unit):
 class _Computed:
     """Evaluates, for each feature, the QGIS legend key and the data-defined properties."""
 
-    def __init__(self, layer, computed, keyed):
+    def __init__(self, layer, computed, keyed, diagrams=None):
         from qgis.core import QgsExpressionContext, QgsExpressionContextUtils, QgsRenderContext
         self.computed = computed or {}
         self.ectx = QgsExpressionContext(QgsExpressionContextUtils.globalProjectLayerScopes(layer))
         for spec in self.computed.values():
             spec["prop"].prepare(self.ectx)
+        self.diagrams = diagrams
+        if diagrams:
+            diagrams.prepare(self.ectx)
         self.renderer = None
         if keyed and layer.renderer() is not None:
             self.rctx = QgsRenderContext()
@@ -97,7 +113,7 @@ class _Computed:
 
     @property
     def active(self):
-        return bool(self.computed) or self.renderer is not None
+        return bool(self.computed) or self.renderer is not None or self.diagrams is not None
 
     def values(self, feat):
         out = {}
@@ -111,6 +127,8 @@ class _Computed:
         if self.renderer is not None:
             keys = self.renderer.legendKeysForFeature(feat, self.rctx)
             out["_k"] = "|" + "|".join(sorted(keys)) + "|" if keys else ""
+        if self.diagrams is not None:
+            out.update(self.diagrams.values(feat, self.ectx))
         return out
 
     def close(self):
@@ -119,8 +137,10 @@ class _Computed:
 
 
 def write_layer(layer, path, fields, precision=5, simplify_m=0, as_points=False, label_field=None, is_point=False,
-                feedback=None, computed=None, keyed=False):
-    """Writes the layer; returns (number of features, bytes written)."""
+                feedback=None, computed=None, keyed=False, diagrams=None, accents=None):
+    """Writes the layer; returns (number of features, bytes written).
+
+    accents: dict filled with the number of texts repaired ("fixed") and damaged beyond repair ("lost")."""
     ct = _transform(layer)
     precision = auto_precision(layer, ct, precision)
     tol = float(simplify_m or 0)
@@ -128,7 +148,8 @@ def write_layer(layer, path, fields, precision=5, simplify_m=0, as_points=False,
         tol = tol / 111320.0
     keep = [f for f in fields if layer.fields().indexOf(f) >= 0]
     idx = [layer.fields().indexOf(f) for f in keep]
-    comp = _Computed(layer, computed, keyed)
+    comp = _Computed(layer, computed, keyed, diagrams)
+    accents = {} if accents is None else accents
     req = QgsFeatureRequest()
     if not comp.active:  # otherwise the expressions may need every field
         req.setSubsetOfAttributes(idx)
@@ -145,7 +166,7 @@ def write_layer(layer, path, fields, precision=5, simplify_m=0, as_points=False,
             label_pt = None
             if as_points:
                 g = g.pointOnSurface()
-            elif label_field and not is_point:
+            elif (label_field or diagrams) and not is_point:
                 label_pt = g.pointOnSurface()
             g.transform(ct)
             ag = g.get()
@@ -157,6 +178,7 @@ def write_layer(layer, path, fields, precision=5, simplify_m=0, as_points=False,
             props = {name: _value(feat.attribute(name)) for name in keep}
             if comp.active:
                 props.update(comp.values(feat))
+            props = {clean(k): _clean_value(v, accents) for k, v in props.items()}
             if label_pt is not None and not label_pt.isNull():
                 label_pt.transform(ct)
                 p = label_pt.asPoint()

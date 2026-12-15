@@ -19,6 +19,22 @@ EN = {
     "Rotation et boussole": "Rotation and compass",
     "Nom de l'entité au survol": "Feature name on hover",
     "Ctrl + molette (carte intégrée)": "Ctrl + scroll (embedded map)",
+    # 0.5.0
+    "Liste à part": "Separate list",
+    "Dans la légende": "In the legend",
+    "Boutons des couches": "Layer switches",
+    "Diagrammes de QGIS": "QGIS diagrams",
+    "✓ Diagrammes repris : %s, %d valeurs.": "✓ Diagrams included: %s, %d values.",
+    "camemberts": "pie charts",
+    "histogrammes": "histograms",
+    "barres empilées": "stacked bars",
+    "diagrammes « texte » ou multiples non reproduits (camemberts, histogrammes et barres empilées le sont)":
+        "text or stacked diagrams not reproduced (pie charts, histograms and stacked bars are)",
+    "diagrammes : couleurs ou positions pilotées par les données non reproduites": "diagrams: data-defined colours or positions not reproduced",
+    "%s : accents mal encodés réparés (%d textes)": "%s: wrongly encoded accents repaired (%d texts)",
+    "%s : %d textes ont perdu leurs accents (�). Dans QGIS : Propriétés de la couche > Source > Encodage":
+        "%s: %d texts have lost their accents (�). In QGIS: Layer properties > Source > Encoding",
+    "%s : %d diagrammes, l'affichage peut être lent": "%s: %d diagrams, display may be slow",
     # steps
     "Couches": "Layers",
     "données, styles, fenêtres": "data, styles, popups",
@@ -108,7 +124,6 @@ EN = {
     "Titre": "Title",
     "Visible à l'ouverture": "Visible on load",
     "Dans la liste des couches": "In the layer list",
-    "Dans la légende": "In the legend",
     "Étiquettes": "Labels",
     "Opacité": "Opacity",
     "Visible à partir du zoom": "Visible from zoom",

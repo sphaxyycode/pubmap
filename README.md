@@ -90,6 +90,7 @@ overview mini-map · globe.
 
 - Single, categorized and graduated renderers become MapLibre `case` expressions.
 - Rule-based renderers and expression classifications: QGIS computes each feature's legend key at export, MapLibre filters on it.
+- Diagrams: pie charts, histograms and stacked bars, with QGIS's values, sizes, colours, order, axes and legend (text diagrams are reported, not drawn).
 - Symbols MapLibre cannot draw (SVG, font markers, marker lines, hatches, arrows, pattern fills) are drawn by QGIS as PNG icons or patterns.
 - Map-unit sizes follow the zoom; data-defined properties are evaluated per feature at export.
 - Gradients are painted by QGIS into a Web Mercator image placed under the layer.
@@ -129,6 +130,7 @@ your own URL). IGN basemaps mainly cover France.
 
 ```bash
 QT_QPA_PLATFORM=offscreen python3 tests/test_export.py          # exports tests/data/demo.qgs and checks the site
+QT_QPA_PLATFORM=offscreen python3 tests/test_features.py        # diagrams, accents, default basemap, legend switches
 QT_QPA_PLATFORM=offscreen python3 tests/fidelity.py render <project.qgz> <site_dir> <qgis.png>
 python3 docs/showcase/fetch_reunion.py                           # downloads the open data of the README map
 python3 docs/showcase/render.py                                  # rebuilds the README pictures (QGIS + Chrome)

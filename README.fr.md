@@ -107,6 +107,9 @@ derrière un bouton « clé » dans le site.
 - Tailles en unités carte / mètres → suivent le zoom (interpolation exponentielle selon la latitude).
 - Propriétés définies par les données (taille, angle, couleurs, épaisseur, décalage, activation) → évaluées par entité à l'export (`_d…`).
 - Cercles proportionnels calculés à l'export (surface ∝ valeur), légende emboîtée.
+- Diagrammes de QGIS : camemberts, histogrammes et barres empilées, avec leurs valeurs, tailles, couleurs, axes et légende (les diagrammes « texte » sont signalés, pas dessinés).
+- Boutons des couches au choix : dans une liste à part, ou directement dans la légende (Style > Mise en page).
+- Accents : textes normalisés, et réparés quand une couche a été lue avec le mauvais encodage.
 - Dégradés (linéaires, radiaux, ombrés) : peints par QGIS dans une image Web Mercator calée sous la couche.
 - Restent approximés (avec avertissement) : marqueurs aux sommets, regroupements de points.
 
@@ -153,6 +156,7 @@ adresse). Les fonds IGN couvrent surtout la France.
 
 ```bash
 QT_QPA_PLATFORM=offscreen python3 tests/test_export.py   # exporte tests/data/demo.qgs et contrôle le site
+QT_QPA_PLATFORM=offscreen python3 tests/test_features.py # diagrammes, accents, fond par défaut, boutons dans la légende
 QT_QPA_PLATFORM=offscreen python3 tests/grab_ui.py <projet.qgz> <dossier_images>
 python3 tests/shot_cdp.py http://127.0.0.1:PORT/ capture.png [largeur hauteur] [js]
 python3 docs/showcase/fetch_reunion.py                   # télécharge les données ouvertes de la carte du README

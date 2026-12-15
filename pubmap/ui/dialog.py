@@ -13,11 +13,11 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from ..core import builder, config, symbology
+from ..core import builder, config, diagrams, symbology
 from ..core.exporter import valid_bounds
 from ..core import basemaps as basemaps_mod
 from ..core.basemaps import BASEMAPS
-from ..core.config import FONTS, LAYOUTS, MOBILE, PRESETS, SHADOWS, STORY_MODES
+from ..core.config import FONTS, LAYOUTS, MOBILE, PRESETS, SHADOWS, STORY_MODES, TOGGLES
 from . import theme
 from .. import i18n
 from ..i18n import pl, tr
@@ -397,6 +397,9 @@ class PubMapDialog(QDialog):
         self.t_toggle.toggled.connect(lambda v: self.set_layer("toggle", v))
         self.t_legend.toggled.connect(lambda v: self.set_layer("legend", v))
         self.t_download.toggled.connect(lambda v: self.set_layer("download", v))
+        self.t_diagrams = Toggle()
+        self.t_diagrams.toggled.connect(self.set_diagrams)
+        self.diag_box = vbox(form([(tr("Diagrammes de QGIS"), self.t_diagrams)]), spacing=4)
         self.l_simplify = QSpinBox()
         self.l_simplify.setRange(0, 200)
         self.l_simplify.setSuffix(" m")
@@ -418,7 +421,7 @@ class PubMapDialog(QDialog):
 
         self.detail = vbox(
             section(tr("Identité")), form([(tr("Nom affiché"), self.l_name)]),
-            section(tr("Rendu")), self.l_mode, self.l_report, self.prop_box,
+            section(tr("Rendu")), self.l_mode, self.l_report, self.prop_box, self.diag_box,
             section(tr("Fenêtre d'information")), form([(tr("Titre"), self.pop_title)]), pop_bulk, self.pop_table,
             section(tr("Affichage")),
             form([(tr("Visible à l'ouverture"), self.t_visible), (tr("Dans la liste des couches"), self.t_toggle),
@@ -789,6 +792,7 @@ class PubMapDialog(QDialog):
         self.t_toggle.setChecked(lc.get("toggle", True))
         self.t_legend.setChecked(lc.get("legend", True))
         self.t_download.setChecked(lc.get("download", False))
+        self.t_diagrams.setChecked(lc.get("diagrams", True))
         self.l_simplify.setValue(int(lc.get("simplify", 0)))
         self.l_opacity.setValue(int(lc.get("opacity", 100)))
         self.l_opacity_lab.setText("%d %%" % int(lc.get("opacity", 100)))
@@ -814,6 +818,8 @@ class PubMapDialog(QDialog):
         lc, lyr = self.lc(), self.project.mapLayer(self.current_layer)
         prop = lc.get("mode") == "proportional"
         self.prop_box.setVisible(prop)
+        diag = not prop and diagrams.has_diagrams(lyr)
+        self.diag_box.setVisible(diag)
         if prop:
             self.l_report.setText(tr("Cercles proportionnels calculés par PubMap (le style QGIS est ignoré)."))
             return
@@ -821,8 +827,15 @@ class PubMapDialog(QDialog):
         n = len(res["legend"]["items"])
         txt = tr("✓ Style traduit : %d classe%s, %d couche%s MapLibre.") % (n, pl(n), len(res["parts"]),
                                                                         pl(len(res["parts"])))
-        if res["warnings"]:
-            txt += "\n⚠ " + "\n⚠ ".join(res["warnings"])
+        warn = list(res["warnings"])
+        if diag and lc.get("diagrams", True):
+            dg = symbology.diagrams_of(lyr)
+            warn += dg.warnings
+            if dg.spec:
+                txt += "\n" + tr("✓ Diagrammes repris : %s, %d valeurs.") % (
+                    {"pie": tr("camemberts"), "bars": tr("histogrammes"), "stack": tr("barres empilées")}[dg.spec["type"]], len(dg.spec["colors"]))
+        if warn:
+            txt += "\n⚠ " + "\n⚠ ".join(warn)
         self.l_report.setText(txt)
 
     def set_layer(self, key, value):
@@ -830,6 +843,11 @@ class PubMapDialog(QDialog):
             return
         self.lc()[key] = value
         self.changed()
+
+    def set_diagrams(self, on):
+        self.set_layer("diagrams", on)
+        if not self._loading and self.lc():
+            self.update_mode_ui()
 
     def set_mode(self, mode):
         self.set_layer("mode", mode)
@@ -922,8 +940,10 @@ class PubMapDialog(QDialog):
         self.s_width.valueChanged.connect(lambda v: (self.s_width_lab.setText("%d px" % v), self.set_layout("width", v)))
         self.s_mobile = Segmented(MOBILE)
         self.s_mobile.changed.connect(lambda v: self.set_layout("mobile", v))
+        self.s_toggles = Segmented(TOGGLES)
+        self.s_toggles.changed.connect(lambda v: self.set_layout("toggles", v))
         controls.addWidget(form([(tr("Panneau"), self.s_panel), (tr("Largeur"), row(self.s_width, self.s_width_lab, stretch=False)),
-                                 (tr("Sur téléphone"), self.s_mobile)]))
+                                 (tr("Sur téléphone"), self.s_mobile), (tr("Boutons des couches"), self.s_toggles)]))
 
         controls.addWidget(section(tr("Outils de la carte")))
         self.tool_toggles = {}
@@ -1019,6 +1039,7 @@ class PubMapDialog(QDialog):
         self.s_width.setValue(int(Lo.get("width", 380)))
         self.s_width_lab.setText("%d px" % Lo.get("width", 380))
         self.s_mobile.set(Lo.get("mobile", "tiroir"))
+        self.s_toggles.set(Lo.get("toggles", "separe"))
         self.s_ftitle.setCurrentIndex(max(0, self.s_ftitle.findData(T["fontTitle"])))
         self.s_fbody.setCurrentIndex(max(0, self.s_fbody.findData(T["fontBody"])))
         self.s_tsize.setValue(int(T.get("titleSize", 26)))

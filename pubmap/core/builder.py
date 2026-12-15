@@ -3,18 +3,19 @@ import json
 import os
 import re
 import shutil
-import unicodedata
 from html import escape
 
 from qgis.core import QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsLayerTree, QgsProject
 
-from . import basemaps, exporter, symbology
+from . import basemaps, diagrams, exporter, symbology
 from .config import FONTS, group_path, scale_to_zoom
+from .text import clean_tree, to_ascii
 from ..i18n import tr, tr_to
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(HERE, "web")
-VERSION = "0.4.1"
+VERSION = "0.5.0"
+PROJECT_URL = "https://github.com/sphaxyycode/pubmap"  # linked at the bottom of every exported site
 
 # Fixed page strings (the rest is translated by pubmap.js)
 SITE_EN = {"Récit de la carte": "Map story", "Ouvrir ou fermer le panneau": "Open or close the panel",
@@ -62,8 +63,7 @@ GENERATOR = "PubMap " + VERSION
 
 
 def slug(text, fallback="couche"):
-    t = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode()
-    t = re.sub(r"[^a-zA-Z0-9]+", "-", t).strip("-").lower()
+    t = re.sub(r"[^a-zA-Z0-9]+", "-", to_ascii(text or "")).strip("-").lower()
     return t[:40] or fallback
 
 
@@ -144,6 +144,12 @@ def build(cfg, out_dir, project=None, log=print):
             as_points = False
         for w in res["warnings"]:
             warnings.append("%s : %s" % (name, w))
+        dg = None
+        if not as_points and lc.get("diagrams", True) and diagrams.has_diagrams(lyr):
+            dg = symbology.diagrams_of(lyr, scale_to_zoom)
+            warnings += ["%s : %s" % (name, w) for w in dg.warnings]
+            dg = dg if dg.spec else None
+        accents = {}
         popup = lc.get("popup", {})
         pfields = [p for p in popup.get("fields", []) if p.get("show")]
         fields = list(dict.fromkeys(res["fields"] + [p["name"] for p in pfields] +
@@ -152,7 +158,14 @@ def build(cfg, out_dir, project=None, log=print):
         log(tr("Export de « %s »…") % name)
         n, size = exporter.write_layer(lyr, path, fields, precision, lc.get("simplify", 0), as_points,
                                        lc.get("label"), symbology.geom_kind(lyr) == "point",
-                                       computed=res.get("computed"), keyed=res.get("keyed"))
+                                       computed=res.get("computed"), keyed=res.get("keyed"),
+                                       diagrams=dg, accents=accents)
+        if accents.get("fixed"):
+            warnings.append(tr("%s : accents mal encodés réparés (%d textes)") % (name, accents["fixed"]))
+        if accents.get("lost"):
+            warnings.append(tr("%s : %d textes ont perdu leurs accents (�). Dans QGIS : Propriétés de la couche > Source > Encodage") % (name, accents["lost"]))
+        if dg and n > 2000:
+            warnings.append(tr("%s : %d diagrammes, l'affichage peut être lent") % (name, n))
         for iname, data in res.get("images", {}).items():
             if iname not in images:
                 os.makedirs(os.path.join(data_dir, "img"), exist_ok=True)
@@ -185,7 +198,7 @@ def build(cfg, out_dir, project=None, log=print):
             "overlay": overlay, "opacity": max(0, min(100, int(lc.get("opacity", 100)))) / 100,
             "minzoom": zmin, "maxzoom": zmax, "download": bool(lc.get("download")),
             "id": lid, "name": name, "file": "data/%s.geojson" % lid, "kind": res["kind"],
-            "parts": res["parts"], "filter": res["filter"], "legend": res["legend"],
+            "parts": res["parts"], "filter": res["filter"], "legend": res["legend"], "diagram": dg.spec if dg else None,
             "popup": {"title": popup.get("title"), "fields": [{"name": p["name"], "label": p.get("label") or p["name"]} for p in pfields]},
             "label": lc.get("label"), "visible": lc.get("visible", True), "toggle": lc.get("toggle", True),
             "inLegend": lc.get("legend", True), "count": n,
@@ -224,7 +237,7 @@ def build(cfg, out_dir, project=None, log=print):
         bounds = [min(e[0] for e in extents), min(e[1] for e in extents), max(e[2] for e in extents), max(e[3] for e in extents)]
     view["bounds"] = bounds
 
-    story = cfg["story"]
+    story = clean_tree(cfg["story"])
     chapters, ch_ids = [], set()
     for i, ch in enumerate(story.get("chapters", [])):
         cid = slug(ch.get("title"), "chapitre-%d" % (i + 1))
@@ -253,7 +266,7 @@ def build(cfg, out_dir, project=None, log=print):
 
     theme = dict(cfg["theme"])
     runtime = {
-        "generator": GENERATOR,
+        "generator": GENERATOR, "projectUrl": PROJECT_URL,
         "lang": lang,
         "meta": {k: story.get(k, "") for k in ("kicker", "title", "intro", "credits")},
         "figures": [f for f in story.get("figures", []) if f.get("value") or f.get("label")],
@@ -270,7 +283,7 @@ def build(cfg, out_dir, project=None, log=print):
         "advanced": cfg.get("advanced", {}),
     }
     with open(os.path.join(out_dir, "config.json"), "w", encoding="utf-8") as f:
-        json.dump(runtime, f, ensure_ascii=False, indent=1)
+        json.dump(clean_tree(runtime), f, ensure_ascii=False, indent=1)
 
     # Site files
     for name in ("pubmap.js", "pubmap.css", "favicon.png", "apple-touch-icon.png"):
