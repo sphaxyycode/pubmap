@@ -432,7 +432,11 @@ class PubMapDialog(QDialog):
         self.t_folders = Toggle(self.cfg["layout"].get("folders", True), self.cfg["theme"]["accent"])
         self.t_folders.toggled.connect(lambda v: self.set_layout("folders", v))
         folders = row(self.t_folders, label(tr("Garder les dossiers QGIS dans le site"), "muted"), spacing=10)
-        left = vbox(section(tr("Couches du projet")), bulk, self.layer_tree, folders, label(
+        self.s_stacked = Segmented(config.STACKED, self.cfg["layout"].get("stacked", "auto"))
+        self.s_stacked.changed.connect(lambda v: self.set_layout("stacked", v))
+        stacked = vbox(row(label(tr("Cartes superposées"), "muted"), self.s_stacked, spacing=10), label(
+            tr("Automatique : les cartes qui se cachent l'une l'autre (mêmes zones, couleurs opaques) s'affichent une à la fois."), "hint", wrap=True), spacing=4)
+        left = vbox(section(tr("Couches du projet")), bulk, self.layer_tree, folders, stacked, label(
             tr("Ctrl + clic ou Maj + clic : sélection multiple. Un dossier se règle d'un bloc.\n"
             "Ordre et dossiers : ceux du panneau Couches de QGIS."), "hint", wrap=True), spacing=8)
         left.setMaximumWidth(450)

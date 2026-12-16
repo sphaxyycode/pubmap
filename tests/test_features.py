@@ -174,4 +174,55 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not res["warnings"] and "ff0000" in json.dumps(res["parts"]).lower(), res["parts"]
     p.clear()
 print("OK: accents, default basemap, diagrams, legend switches, filters, clusters, rasters, configuration files, broken and large layers")
+
+# Several maps of the same areas, popup defaults, codes
+from qgis.core import QgsCategorizedSymbolRenderer, QgsFillSymbol, QgsRendererCategory  # noqa: E402
+
+
+def areas(name, field, opacity=1.0, n=60):
+    lyr = QgsVectorLayer("Polygon?crs=EPSG:4326&field=fid:int&field=CODE_JOIN:string&field=NOM_EPCI:string&field=finess:int&field=serie:int"
+                         "&field=annee:int&field=nb_code:int&field=pop:int&field=a:int&field=b:int&field=c:int&field=x:double", name, "memory")
+    feats = []
+    for i in range(n):
+        f = QgsFeature(lyr.fields())
+        f.setAttributes([i, str(i), "Pays %d" % i, 290000000 + i, 1200000 + i, 2021, 1500000 + i, 900000 + 7000 * i, i % 4, i % 3, i % 5, 1.5])
+        f.setGeometry(QgsGeometry.fromWkt("POLYGON((%d 45,%d 45,%d 46,%d 46,%d 45))" % (i, i + 1, i + 1, i, i)))
+        feats.append(f)
+    lyr.dataProvider().addFeatures(feats)
+    lyr.updateExtents()
+    lyr.setRenderer(QgsCategorizedSymbolRenderer(field, [QgsRendererCategory(v, QgsFillSymbol.createSimple({"color": "#%d%d4455" % (v, v)}), str(v)) for v in range(5)]))
+    lyr.setOpacity(opacity)
+    return lyr
+
+
+def site_of(layers, **layout):
+    p.clear()
+    cfg = config.default_config()
+    cfg["layout"].update(layout)
+    for lyr in layers:
+        p.addMapLayer(lyr)
+        cfg["layers"][lyr.id()] = dict(config.layer_defaults(lyr), enabled=True)
+    with tempfile.TemporaryDirectory() as out:
+        builder.build(cfg, out, p, log=lambda m: None)
+        with open(os.path.join(out, "config.json"), encoding="utf-8") as fh:
+            return json.load(fh)
+
+
+def trio(opacity=1.0, n=60):
+    return [areas("A", "a"), areas("B", "b"), areas("C", "c", opacity, n)]
+
+
+site = site_of(trio())
+assert site["single"] and sorted(site["single"][0]) == ["a", "b", "c"], site["single"]
+assert [x["visible"] for x in site["layers"]] == [True, False, False]
+assert len(site_of(trio(opacity=0.5))["single"][0]) == 2    # a transparent map can be read over another one
+assert len(site_of(trio(n=20))["single"][0]) == 2           # other areas
+assert site_of(trio(), stacked="toutes")["single"] == []
+assert len(site_of(trio(opacity=0.5), stacked="une")["single"][0]) == 3
+pop = next(x for x in site["layers"] if x["id"] == "c")["popup"]
+names = [x["name"] for x in pop["fields"]]
+assert pop["title"] == "NOM_EPCI" and names[0] == "c" and not {"fid", "CODE_JOIN", "x"} & set(names), pop
+assert {x["name"] for x in pop["fields"] if x.get("code")} == {"finess", "serie", "annee"}, pop
+p.clear()
+print("OK: stacked maps, popup defaults, codes")
 app.exitQgis()

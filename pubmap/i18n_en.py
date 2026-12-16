@@ -450,4 +450,13 @@ EN = {
         "These layers are very large for a website:\n%s\n\nThe export may take long and the map may not display, especially on a phone. In QGIS, keep only your study area (Clip tool, or Filter), then try again.",
     "Exporter quand même": "Export anyway",
     "Annuler": "Cancel",
+    # 0.6.3
+    "Automatique": "Automatic",
+    "Une à la fois": "One at a time",
+    "Ensemble": "Together",
+    "Cartes superposées": "Stacked maps",
+    "Automatique : les cartes qui se cachent l'une l'autre (mêmes zones, couleurs opaques) s'affichent une à la fois.":
+        "Automatic: maps that hide one another (same areas, opaque colours) are shown one at a time.",
+    "%d cartes se recouvrent : le site les montre une à la fois (réglage « Cartes superposées », page Couches)":
+        "%d maps cover one another: the site shows them one at a time (“Stacked maps” setting, Layers page)",
 }

@@ -5,8 +5,9 @@ The configuration is a plain JSON dict stored in the project (.qgz) under the ke
 """
 import copy
 import json
+import re
 
-from qgis.core import QgsProject
+from qgis.core import QgsProject, QgsRenderContext
 from ..i18n import tr
 
 SCOPE, KEY = "pubmap", "config"
@@ -46,6 +47,7 @@ PRESETS = {
 
 LAYOUTS = [("gauche", tr("Gauche")), ("droite", tr("Droite")), ("flottant", tr("Flottant")), ("bas", tr("Bas")), ("minimal", tr("Minimal"))]
 TOGGLES = [("separe", tr("Liste à part")), ("legende", tr("Dans la légende"))]
+STACKED = [("auto", tr("Automatique")), ("une", tr("Une à la fois")), ("toutes", tr("Ensemble"))]
 MOBILE = [("tiroir", tr("Tiroir")), ("pile", tr("Empilé"))]
 GEOCODERS = [("aucun", tr("Aucune")), ("ban", tr("France (IGN)")), ("osm", tr("Monde (OSM)"))]
 STORY_MODES = [("onglets", tr("Onglets")), ("defilement", tr("Défilement")), ("aucun", tr("Aucun"))]
@@ -59,7 +61,7 @@ def default_config():
         "version": VERSION,
         "layers": {},          # QGIS layer id -> settings
         "theme": theme,
-        "layout": {"panel": "gauche", "width": 380, "mobile": "tiroir", "folders": True, "toggles": "separe"},
+        "layout": {"panel": "gauche", "width": 380, "mobile": "tiroir", "folders": True, "toggles": "separe", "stacked": "auto"},
         "groups": {},          # QGIS group path ("A / B") -> settings
         "tools": {"fullscreen": True, "geolocate": False, "search": True, "scale": True, "home": True,
                   "geocoder": "aucun", "hover": False, "compass": False, "cooperative": False, "measure": True, "table": True,
@@ -77,19 +79,32 @@ def default_config():
     }
 
 
+# Fields that only serve the software, and fields that name the feature ("nom", "NOM_EPCI", "name_fr"…)
+TECHNICAL = re.compile(r"^(fid|ogc_?fid|id|gid|uid|uuid|pk|idk|object_?id|code_?join|join_?id|shape_?(le?ng?(th)?|area)|x|y|lat|lon|lng|latitude|longitude)(_\d+)?$", re.I)
+NAMING = re.compile(r"^(nom|name|libelle|libellé|label|title|titre|intitule|intitulé)(_|$)", re.I)
+
+
+def mapped_fields(layer):
+    """Fields the QGIS style depends on: what the map is about."""
+    r = layer.renderer()
+    if r is None:
+        return []
+    used = {a.strip('"') for a in r.usedAttributes(QgsRenderContext())}
+    return [f.name() for f in layer.fields() if f.name() in used]
+
+
 def layer_defaults(layer):
     """Initial settings of a layer: reuse what QGIS already knows (name, aliases, labels)."""
     fields = layer.fields()
-    popup = []
-    for i, f in enumerate(fields):
-        if len(popup) >= 8:
-            break
-        popup.append({"name": f.name(), "label": layer.attributeDisplayName(i), "show": True})
-    title = None
-    for cand in ("nom", "name", "libelle", "label", "title", "titre"):
-        if fields.indexOf(cand) >= 0:
-            title = cand
-            break
+    names = [f.name() for f in fields]
+    title = next((n for c in ("nom", "name", "libelle", "label", "title", "titre") for n in names if n.lower() == c), None) \
+        or next((f.name() for f in fields if NAMING.match(f.name()) and not f.isNumeric()), None)
+    mapped = mapped_fields(layer)[:8]
+    others = [n for n in names if n not in mapped and n != title and not TECHNICAL.match(n)]
+    chosen = set(mapped + others[:8 - len(mapped)]) or set(names[:8])
+    if title:
+        chosen.add(title)
+    popup = [{"name": n, "label": layer.attributeDisplayName(i), "show": True} for i, n in enumerate(names) if n in chosen]
     label_field = None
     try:
         if layer.labelsEnabled() and layer.labeling() is not None:

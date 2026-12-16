@@ -11,7 +11,7 @@ about=PubMap turns a QGIS project into a static website powered by MapLibre GL J
     Dependencies: none, everything needed is bundled (MapLibre GL JS, BSD-3-Clause; fonts, SIL OFL 1.1).
     Licence: the plugin is GPL-3.0-or-later; the files copied into exported websites are MIT, so you publish your sites under the terms you choose.
     Restrictions: WMTS services need a web (EPSG:3857) tile grid and some servers refuse other sites (PubMap warns and can draw a static image instead); the optional address search sends what the visitor types to IGN or OpenStreetMap; the site must be served over http(s), not opened from file://; the IGN basemaps mainly cover France (OpenFreeMap and custom basemaps are worldwide).
-version=0.6.2
+version=0.6.3
 author=sphaxyycode
 email=contact@syphax.dev
 homepage=https://github.com/sphaxyycode/pubmap
@@ -25,7 +25,8 @@ experimental=True
 deprecated=False
 hasProcessingProvider=no
 supportsQt6=False
-changelog=0.6.2: layers whose file is missing and empty layers are reported and left out, confirmation before exporting very large layers (with an estimated size), styles stored in MapInfo, KML and DXF files, much faster export of projects with large joined tables, readable messages in the dark theme.
+changelog=0.6.3: maps that hide one another are shown one at a time (setting on the Layers page), popups start with the mapped field and find the name field by themselves, codes and years without thousands separators, long legends folded.
+    0.6.2: layers whose file is missing and empty layers are reported and left out, confirmation before exporting very large layers (with an estimated size), styles stored in MapInfo, KML and DXF files, much faster export of projects with large joined tables, readable messages in the dark theme.
     0.6.1: exported sites now include a .nojekyll file, so GitHub Pages serves the territory outline without any manual step.
     0.6.0: filters for visitors (values, numbers, dates, text), address search (IGN for France, OpenStreetMap for the world, off by default), clusters of nearby points, WMS, WMTS, XYZ and raster layers with WMS query on click, map locked to its extent, project settings saved to a file and loaded from one, measurements that stay on the map until removed, popups that wrap and scroll long text.
     0.5.0: QGIS diagrams (pie charts, histograms, stacked bars), layer switches inside the legend (optional), Positron basemap by default with place names in the site's language, accents normalised and repaired when a layer was read with the wrong encoding, sizes in map units corrected for Web Mercator projects, link to the source code.

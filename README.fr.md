@@ -123,6 +123,7 @@ Testé sur 15 projets (≈ 170 couches) : aucun échec d'export. Coordonnées al
 ## Le site exporté
 
 - Liste des couches en dossiers repliables ; dossiers exclusifs (un seul élément affiché à la fois) pour comparer des planches.
+- Cartes qui se recouvrent (mêmes zones, couleurs opaques) montrées une à la fois, sans réglage ; modifiable page Couches.
 - Couches hors de leur plage de zoom grisées dans la liste ; bouton « zoomer sur la couche ».
 - Fenêtres d'information : liens et images reconnus, plusieurs entités superposées feuilletées (1 / n), entité sélectionnée surlignée.
 - Lien de vue partageable (`?vue=zoom/lat/lng`), balises OpenGraph, panneau repliable sur ordinateur, indicateur de chargement, avis si un fichier de données manque.

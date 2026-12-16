@@ -31,6 +31,7 @@ const EN = {
   'Cliquez les sommets de la surface.': 'Click the corners of the area.',
   'Clic droit ou double-clic pour terminer.': 'Right-click or double-click to finish.', 'Terminer': 'Finish',
   'Effacer cette mesure': 'Remove this measurement', 'Effacer les mesures et fermer': 'Clear the measurements and close',
+  'Afficher les': 'Show the', 'autres': 'others', 'Réduire la légende': 'Show less',
   'Filtres': 'Filters', 'Réinitialiser': 'Reset', 'contient…': 'contains…', 'de': 'from', 'à': 'to', 'minimum': 'minimum', 'maximum': 'maximum',
   'Rechercher ou saisir une adresse…': 'Search or type an address…', 'Rechercher une adresse…': 'Search an address…',
   'Chercher cette adresse': 'Look up this address', 'Entrée pour lancer la recherche': 'Press Enter to search',
@@ -560,7 +561,7 @@ function buildFilters() {
       let body;
       if (kind === 'valeurs') {
         vals.sort((a, b) => (num ? a - b : String(a).localeCompare(String(b), LANG, { numeric: true })));
-        body = `<div class="pm-puces">${vals.map((v, k) => `<button type="button" ${attr} data-v="${k}" aria-pressed="false">${esc(typeof v === 'boolean' ? t(v ? 'oui' : 'non') : num ? cellHTML(v) : v)}<small>${fmt.format(counts.get(v))}</small></button>`).join('')}</div>`;
+        body = `<div class="pm-puces">${vals.map((v, k) => `<button type="button" ${attr} data-v="${k}" aria-pressed="false">${esc(typeof v === 'boolean' ? t(v ? 'oui' : 'non') : num ? cellHTML(v, x.code) : v)}<small>${fmt.format(counts.get(v))}</small></button>`).join('')}</div>`;
       } else if (kind === 'texte') {
         body = `<input type="search" ${attr} data-b="text" placeholder="${t('contient…')}" aria-label="${esc(x.label)}">`;
       } else {
@@ -922,6 +923,15 @@ function setNode(n, on) {
     n.children.forEach((ch) => setNode(ch, ch === keep));
   } else n.children.forEach((ch) => setNode(ch, true));
 }
+// Maps that hide one another (same areas, opaque colours): the one just switched on replaces the others
+const SINGLE = cfg.single || [];
+const singleOf = (id) => SINGLE.find((s) => s.includes(id));
+function oneMap(wanted) {
+  SINGLE.forEach((s) => {
+    const keep = s.find((id) => wanted.includes(id) && visible[id]);
+    if (keep) s.forEach((id) => { if (id !== keep && visible[id]) setVisible(id, false); });
+  });
+}
 // Switching a node on turns its siblings off in "one at a time" groups
 function turnOn(n) {
   setNode(n, true);
@@ -931,6 +941,7 @@ function turnOn(n) {
     cur = p;
     p = PARENT.get(p);
   }
+  oneMap(idsOf(n));
 }
 function enforceExclusive(nodes) {
   nodes.forEach((n) => {
@@ -964,7 +975,7 @@ function buildToggles() {
       const sole = COMBO && hasLegend(c) && soleItem(c);   // a single symbol sits on the same line as the name
       const name = `${sole ? swatch(sole) : ''}<span>${esc(c.name)}</span>`;
       const row = `<div class="pm-calque" data-row="${c.id}">${c.toggle
-        ? `<label class="pm-interrupteur"><input type="checkbox" data-id="${c.id}" ${visible[c.id] ? 'checked' : ''}><i></i>${name}</label>` : `<div class="pm-interrupteur pm-fixe">${name}</div>`}${zm}${dl}</div>`;
+        ? `<label class="pm-interrupteur${singleOf(c.id) ? ' pm-choix' : ''}"${singleOf(c.id) ? ` title="${t('Un seul élément affiché à la fois')}"` : ''}><input type="checkbox" data-id="${c.id}" ${visible[c.id] ? 'checked' : ''}><i></i>${name}</label>` : `<div class="pm-interrupteur pm-fixe">${name}</div>`}${zm}${dl}</div>`;
       return COMBO ? `<div class="pm-leg-couche" data-bloc="${c.id}">${row}${hasLegend(c) && (!sole || diaItems(c).length) ? `<div class="pm-leg-corps">${legendBody(c, sole ? diaItems(c) : null)}</div>` : ''}</div>` : row;
     }
     const k = GROUPS.push(n) - 1;
@@ -1057,8 +1068,22 @@ function circlesLegend(lg) {
 const diaItems = (c) => (c.diagram?.legend || []).map((it) => ({ ...it, kind: 'fill', stroke: c.diagram.stroke, width: 0.8 }));
 const hasLegend = (c) => c.inLegend && (c.legend.type === 'circles' || c.legend.items.length > 0 || diaItems(c).length > 0 || c.legend.images?.length > 0);
 const soleItem = (c) => (c.legend.type !== 'circles' && c.legend.items.length === 1 && c.legend.items[0].label === c.name ? c.legend.items[0] : null);
+// Long legends: the first classes, the rest on demand
+const unfolded = new Set();
+function legendLines(c, items) {
+  const line = (it) => `<div class="pm-leg-ligne">${swatch(it)}<span>${esc(it.label)}</span></div>`;
+  if (items.length <= 14) return items.map(line).join('');
+  return items.slice(0, 10).map(line).join('') + `<details class="pm-leg-suite" data-c="${c.id}"${unfolded.has(c.id) ? ' open' : ''}>` +
+    `<summary><span>${t('Afficher les')} ${items.length - 10} ${t('autres')}</span><span>${t('Réduire la légende')}</span></summary>${items.slice(10).map(line).join('')}</details>`;
+}
+document.addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (d.classList?.contains('pm-leg-suite') && !d._print) unfolded[d.open ? 'add' : 'delete'](d.dataset.c);
+}, true);
+window.addEventListener('beforeprint', () => document.querySelectorAll('.pm-leg-suite:not([open])').forEach((d) => { d._print = true; d.open = true; }));
+window.addEventListener('afterprint', () => document.querySelectorAll('.pm-leg-suite').forEach((d) => { if (d._print) { d.open = false; setTimeout(() => { d._print = false; }, 100); } }));
 const legendBody = (c, only = null) => (c.legend.type === 'circles' ? circlesLegend(c.legend) : '') +
-  (only || [...(c.legend.items || []), ...diaItems(c)]).map((it) => `<div class="pm-leg-ligne">${swatch(it)}<span>${esc(it.label)}</span></div>`).join('') +
+  legendLines(c, only || [...(c.legend.items || []), ...diaItems(c)]) +
   (c.legend.images || []).map((u) => `<img class="pm-leg-img" src="${esc(u)}" alt="" onerror="const b=this.closest('.pm-leg-bloc');this.remove();if(b&&!b.querySelector('.pm-leg-ligne,.pm-leg-img'))b.remove()">`).join('');
 
 function buildLegend() {
@@ -1076,9 +1101,9 @@ function buildLegend() {
 // ---------------------------------------------------------------- popups, hover, search
 // Field value: link, image, number (no separator for years and codes), text
 const IMG_RE = /^https?:\/\/\S+\.(jpe?g|png|gif|webp|avif|svg)(\?\S*)?$/i;
-function cellHTML(v) {
+function cellHTML(v, code = false) {
   if (v == null || v === '') return '–';
-  if (typeof v === 'number') return esc(Number.isInteger(v) && Math.abs(v) < 100000 ? String(v) : fmt.format(v));
+  if (typeof v === 'number') return esc(code || Number.isInteger(v) && Math.abs(v) < 100000 ? String(v) : fmt.format(v));
   if (typeof v === 'boolean') return t(v ? 'oui' : 'non');
   const s = String(v).trim();
   if (IMG_RE.test(s)) return `<a href="${esc(s)}" target="_blank" rel="noopener"><img class="pm-pop-img" src="${esc(s)}" alt="" loading="lazy"></a>`;
@@ -1091,7 +1116,7 @@ function popupHTML(c, p) {
   const title = c.popup.title && p[c.popup.title] != null ? p[c.popup.title] : c.name;
   const long = (v) => typeof v === 'string' && v.length > 34;
   const rows = c.popup.fields.filter((x) => x.name !== c.popup.title).map((x) =>
-    `<tr${long(p[x.name]) ? ' class="long"' : ''}><td>${esc(x.label)}</td><td>${cellHTML(p[x.name])}</td></tr>`).join('');
+    `<tr${long(p[x.name]) ? ' class="long"' : ''}><td>${esc(x.label)}</td><td>${cellHTML(p[x.name], x.code)}</td></tr>`).join('');
   return `<div class="pm-pop">${title !== c.name ? `<div class="pm-pop-couche">${esc(c.name)}</div>` : ''}` +
     `<div class="pm-pop-titre">${esc(title)}</div>${rows ? `<table>${rows}</table>` : ''}</div>`;
 }
@@ -1607,7 +1632,7 @@ function openTable() {
     const head = fields.map((x) => `<th data-k="${esc(x.name)}" class="${sortKey === x.name ? (sortDir > 0 ? 'asc' : 'desc') : ''}">${esc(x.label)}</th>`).join('');
     const lines = shown.slice(0, 500).map((f, i) => `<tr data-i="${i}">${fields.map((x) => {
       const v = f.properties[x.name];
-      return `<td>${v == null || v === '' ? '–' : esc(typeof v === 'number' ? fmt.format(v) : v)}</td>`;
+      return `<td>${v == null || v === '' ? '–' : esc(typeof v === 'number' && !x.code ? fmt.format(v) : v)}</td>`;
     }).join('')}</tr>`).join('');
     body.innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${lines}</tbody></table>` +
       (shown.length > 500 ? `<p class="pm-table-plus">${t('500 premières lignes affichées : filtrez pour affiner.')}</p>` : '');

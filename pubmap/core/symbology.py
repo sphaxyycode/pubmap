@@ -922,6 +922,22 @@ def _embedded(layer, r, T):
     return max(seen.values(), key=lambda v: v[0])[1]
 
 
+def hides_below(layer):
+    """True for a classified polygon layer drawn with opaque colours: what lies under it cannot be seen."""
+    r = layer.renderer()
+    if r is None or geom_kind(layer) != "polygon" or layer.opacity() < 0.85 \
+            or r.type() not in ("categorizedSymbol", "graduatedSymbol", "RuleRenderer"):
+        return False
+    symbols = [s for s in r.symbols(QgsRenderContext()) if s is not None]
+    solid = 0
+    for s in symbols:
+        sl = s.symbolLayer(0) if s.symbolLayerCount() else None
+        if sl is not None and sl.layerType() == "SimpleFill" and sl.brushStyle() == Qt.BrushStyle.SolidPattern \
+                and s.opacity() * sl.color().alphaF() >= 0.85:
+            solid += 1
+    return solid >= 3 and solid >= 0.8 * len(symbols)
+
+
 def translate(layer, display_name):
     """Translates the rendering of a layer.
 

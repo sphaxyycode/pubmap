@@ -69,6 +69,10 @@ body { font-family: var(--font-body); font-size: var(--body-size); color: var(--
 .pm-leg-bloc h3 { font-size: .86em; font-weight: 600; margin: 0 0 7px; }
 .pm-leg-ligne { display: flex; align-items: center; gap: 9px; margin: 3px 0; font-size: .86em; }
 .pm-leg-ligne svg { flex: none; }
+.pm-leg-suite summary { cursor: pointer; font-size: .82em; color: var(--muted); padding: 4px 0; text-decoration: underline; text-underline-offset: 3px; list-style: none; }
+.pm-leg-suite summary::-webkit-details-marker { display: none; }
+.pm-leg-suite summary:hover { color: var(--accent); }
+.pm-leg-suite:not([open]) summary span:last-child, .pm-leg-suite[open] summary span:first-child { display: none; }
 .pm-leg-cercles { display: flex; align-items: flex-end; gap: 8px; }
 .pm-leg-cercles text { font-size: 10px; fill: var(--muted); font-family: var(--font-body); }
 
@@ -79,6 +83,9 @@ body { font-family: var(--font-body); font-size: var(--body-size); color: var(--
 .pm-interrupteur i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .2s; }
 .pm-interrupteur input:checked + i { background: var(--accent); }
 .pm-interrupteur input:checked + i::after { transform: translateX(12px); }
+.pm-choix i { width: 18px; margin: 0 6px; }
+.pm-choix i::after { left: 5px; top: 5px; width: 8px; height: 8px; box-shadow: none; opacity: 0; transition: opacity .2s; }
+.pm-choix input:checked + i::after { transform: none; opacity: 1; }
 
 #pm-credits { font-size: .84em; color: var(--muted); }
 #pm-credits:not(.plein) { display: none; }
@@ -278,7 +285,7 @@ body { font-family: var(--font-body); font-size: var(--body-size); color: var(--
   #pm-onglets, #pm-calques, #pm-fonds, #pm-filtres, #pm-poignee, .maplibregl-control-container, .pm-coords, .pm-mesure, .pm-partage, .pm-table { display: none !important; }
   #pm-carte { height: auto; }
   #pm-carte canvas, .maplibregl-marker { display: none !important; }
-  .pm-leg-couche.eteinte, .pm-leg-couche .pm-interrupteur i, .pm-zoomer, .pm-dl, .pm-plier { display: none !important; }
+  .pm-leg-suite summary, .pm-leg-couche.eteinte, .pm-leg-couche .pm-interrupteur i, .pm-zoomer, .pm-dl, .pm-plier { display: none !important; }
   #pm-impression { display: block; width: 100%; height: auto; page-break-inside: avoid; }
 }
 

@@ -5,16 +5,17 @@ import re
 import shutil
 from html import escape
 
-from qgis.core import QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsLayerTree, QgsProject
+from qgis.core import (
+    QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsFeatureRequest, QgsLayerTree, QgsProject, QgsRenderContext)
 
-from . import basemaps, diagrams, exporter, raster, symbology
+from . import basemaps, config, diagrams, exporter, raster, symbology
 from .config import FONTS, group_path, scale_to_zoom
 from .text import clean_tree, to_ascii
 from ..i18n import tr, tr_to
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(HERE, "web")
-VERSION = "0.6.2"
+VERSION = "0.6.3"
 PROJECT_URL = "https://github.com/sphaxyycode/pubmap"  # linked at the bottom of every exported site
 
 # Fixed page strings (the rest is translated by pubmap.js)
@@ -77,6 +78,57 @@ def ordered_layers(cfg, project=None):
         if lc and lc.get("enabled") and (raster.is_raster(lyr) or lyr.type() == 0 and lyr.isSpatial()):
             out.append((lyr, lc))
     return out
+
+
+def stacked_maps(cfg, project=None):
+    """Sets of layers (QGIS ids) that hide one another, shown one at a time in the site.
+
+    "auto": opaque classified polygons drawn on the same areas, such as several maps of the same districts."""
+    mode = cfg["layout"].get("stacked", "auto")
+    if mode == "toutes":
+        return []
+    sets = []
+    for lyr, lc in ordered_layers(cfg, project):
+        if raster.is_raster(lyr) or not lyr.isValid() or lc.get("mode") == "proportional" or lyr.featureCount() == 0:
+            continue
+        if mode == "une":
+            if symbology.geom_kind(lyr) == "polygon" and len(lyr.renderer().symbols(QgsRenderContext())) > 1:
+                sets = sets or [(None, 0, [])]
+                sets[0][2].append(lyr.id())
+            continue
+        box, count = exporter.extent_wgs84(lyr), lyr.featureCount()
+        if not box or int(lc.get("opacity", 100)) < 85 or not symbology.hides_below(lyr):
+            continue
+        tol = 0.02 * max(box[2] - box[0], box[3] - box[1])
+        for b, n, members in sets:
+            if abs(n - count) <= 0.05 * n and all(abs(x - y) <= tol for x, y in zip(b, box)):
+                members.append(lyr.id())
+                break
+        else:
+            sets.append((box, count, [lyr.id()]))
+    return [m for _, _, m in sets if len(m) > 1]
+
+
+# Numbers that are identifiers, not quantities: shown without thousands separators
+CODES = {"code", "cod", "cp", "id", "fid", "gid", "uid", "pk", "osm", "objectid", "siren", "siret", "finess", "insee", "uai", "rna", "naf", "iris",
+         "tel", "telephone", "phone", "fax", "postal", "postcode", "zip", "num", "numero", "number", "ref", "reference", "annee", "an", "year"}
+
+
+def is_code(layer, name):
+    """Numeric field holding codes: known by its name, or long unique integers of constant length."""
+    i = layer.fields().indexOf(name)
+    if i < 0 or not layer.fields().at(i).isNumeric():
+        return False
+    words = re.findall(r"[a-z]+", to_ascii(re.sub(r"([a-z])([A-Z])", r"\1_\2", name)).lower())
+    if {"nb", "nbre", "nombre", "count", "part", "taux", "total"} & set(words):
+        return False
+    if CODES & set(words):
+        return True
+    req = QgsFeatureRequest().setLimit(300).setFlags(QgsFeatureRequest.Flag.NoGeometry).setSubsetOfAttributes([i])
+    vals = [f.attribute(i) for f in layer.getFeatures(req)]
+    vals = [v for v in vals if isinstance(v, (int, float))]
+    return len(vals) >= 50 and len(set(vals)) == len(vals) and all(v == int(v) and v >= 1e6 for v in vals) \
+        and len({len(str(int(v))) for v in vals}) == 1
 
 
 def qgis_zoom_range(layer):
@@ -231,6 +283,12 @@ def build(cfg, out_dir, project=None, log=print):
         accents = {}
         popup = lc.get("popup", {})
         pfields = [p for p in popup.get("fields", []) if p.get("show")]
+        mapped = config.mapped_fields(lyr)
+        pfields.sort(key=lambda p: p["name"] not in mapped)  # what the map shows comes first
+        codes = {p["name"] for p in popup.get("fields", []) if (p.get("show") or p.get("filter")) and is_code(lyr, p["name"])}
+
+        def field(p):
+            return dict({"name": p["name"], "label": p.get("label") or p["name"]}, **({"code": True} if p["name"] in codes else {}))
         filters = [p for p in popup.get("fields", []) if p.get("filter") and lyr.fields().indexOf(p["name"]) >= 0]
         fields = list(dict.fromkeys(res["fields"] + [p["name"] for p in pfields + filters] +
                                     [x for x in (popup.get("title"), lc.get("label")) if x]))
@@ -282,8 +340,8 @@ def build(cfg, out_dir, project=None, log=print):
             "id": lid, "name": name, "file": "data/%s.geojson" % lid, "kind": res["kind"],
             "parts": res["parts"], "filter": res["filter"], "legend": res["legend"], "diagram": dg.spec if dg else None,
             "cluster": cluster_spec(lyr, lc, res, dg, theme["accent"]),
-            "filters": [{"name": p["name"], "label": p.get("label") or p["name"]} for p in filters],
-            "popup": {"title": popup.get("title"), "fields": [{"name": p["name"], "label": p.get("label") or p["name"]} for p in pfields]},
+            "filters": [field(p) for p in filters],
+            "popup": {"title": popup.get("title"), "fields": [field(p) for p in pfields]},
             "label": lc.get("label"), "visible": lc.get("visible", True), "toggle": lc.get("toggle", True),
             "inLegend": lc.get("legend", True), "count": n,
         })
@@ -351,6 +409,14 @@ def build(cfg, out_dir, project=None, log=print):
             if L["id"] in hidden:
                 L["visible"] = False
 
+    single = [[ids[x] for x in s if x in ids] for s in stacked_maps(cfg, project)]
+    single = [s for s in single if len(s) > 1]
+    by_id = {L["id"]: L for L in layers_rt}
+    for s in single:
+        for x in [x for x in s if by_id[x]["visible"]][1:]:  # only the top one at opening
+            by_id[x]["visible"] = False
+        log(tr("%d cartes se recouvrent : le site les montre une à la fois (réglage « Cartes superposées », page Couches)") % len(s))
+
     runtime = {
         "generator": GENERATOR, "projectUrl": PROJECT_URL,
         "lang": lang,
@@ -364,6 +430,7 @@ def build(cfg, out_dir, project=None, log=print):
         "territory": territory, "view": view,
         "layers": list(reversed(layers_rt)), "images": images,  # the site receives layers top to bottom, like QGIS
         "tree": layer_tree(cfg, project, ids) if cfg["layout"].get("folders", True) else None,
+        "single": single,
         "tools": runtime_tools(cfg.get("tools", {})),
         "bookmarks": project_bookmarks(project),
         "advanced": cfg.get("advanced", {}),
