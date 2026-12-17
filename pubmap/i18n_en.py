@@ -459,4 +459,7 @@ EN = {
         "Automatic: maps that hide one another (same areas, opaque colours) are shown one at a time.",
     "%d cartes se recouvrent : le site les montre une à la fois (réglage « Cartes superposées », page Couches)":
         "%d maps cover one another: the site shows them one at a time (“Stacked maps” setting, Layers page)",
+    # 0.6.4
+    " et %d autres": " and %d more",
+    "%d couches ont les mêmes contours : fichier partagé, %.1f Mo économisés": "%d layers have the same outlines: shared file, %.1f MB saved",
 }

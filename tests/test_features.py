@@ -223,6 +223,43 @@ pop = next(x for x in site["layers"] if x["id"] == "c")["popup"]
 names = [x["name"] for x in pop["fields"]]
 assert pop["title"] == "NOM_EPCI" and names[0] == "c" and not {"fid", "CODE_JOIN", "x"} & set(names), pop
 assert {x["name"] for x in pop["fields"] if x.get("code")} == {"finess", "serie", "annee"}, pop
+
+# Layers with the same outlines share one file; a layer left out since the previous export leaves nothing behind
+from qgis.core import QgsRuleBasedRenderer  # noqa: E402
+
+
+def ruled(name, limit):
+    lyr = areas(name, "a")
+    root = QgsRuleBasedRenderer.Rule(None)
+    for cond, col in (('"pop" < %d' % limit, "#ff0000"), ('"pop" >= %d' % limit, "#0000ff")):
+        root.appendChild(QgsRuleBasedRenderer.Rule(QgsFillSymbol.createSimple({"color": col}), 0, 0, cond, cond))
+    lyr.setRenderer(QgsRuleBasedRenderer(root))
+    return lyr
+
+
 p.clear()
-print("OK: stacked maps, popup defaults, codes")
+cfg = config.default_config()
+group = [ruled("R1", 1000000), ruled("R2", 1200000), areas("Elsewhere", "a", n=20)]
+for lyr in group:
+    p.addMapLayer(lyr)
+    cfg["layers"][lyr.id()] = dict(config.layer_defaults(lyr), enabled=True)
+with tempfile.TemporaryDirectory() as out:
+    res = builder.build(cfg, out, p, log=lambda m: None)
+    with open(os.path.join(out, "config.json"), encoding="utf-8") as fh:
+        by = {x["id"]: x for x in json.load(fh)["layers"]}
+    assert by["r1"]["file"] == by["r2"]["file"] != by["elsewhere"]["file"], by
+    assert len(os.listdir(os.path.join(out, "data"))) == 2
+    assert res["data_bytes"] == sum(os.path.getsize(os.path.join(out, "data", f)) for f in os.listdir(os.path.join(out, "data")))
+    with open(os.path.join(out, by["r1"]["file"]), encoding="utf-8") as fh:
+        props = [f["properties"] for f in json.load(fh)["features"]]
+    for lid, limit in (("r1", 1000000), ("r2", 1200000)):   # each layer still finds its own classes
+        key = {k for k in props[0] if k.startswith("_k") and '"%s"' % k in json.dumps(by[lid]["parts"])}
+        assert len(key) == 1, (lid, key)
+        key = key.pop()
+        assert len({q[key] for q in props if q["pop"] < limit}) == 1 == len({q[key] for q in props if q["pop"] >= limit})
+    cfg["layers"][group[2].id()]["enabled"] = False
+    builder.build(cfg, out, p, log=lambda m: None)
+    assert sorted(os.listdir(os.path.join(out, "data"))) == [os.path.basename(by["r1"]["file"])], os.listdir(os.path.join(out, "data"))
+p.clear()
+print("OK: stacked maps, popup defaults, codes, shared files, previous export removed")
 app.exitQgis()

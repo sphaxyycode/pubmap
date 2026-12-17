@@ -15,7 +15,7 @@ from ..i18n import tr, tr_to
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(HERE, "web")
-VERSION = "0.6.3"
+VERSION = "0.6.4"
 PROJECT_URL = "https://github.com/sphaxyycode/pubmap"  # linked at the bottom of every exported site
 
 # Fixed page strings (the rest is translated by pubmap.js)
@@ -228,6 +228,7 @@ def build(cfg, out_dir, project=None, log=print):
     extents = []
     used = set()
     images, missing = {}, []
+    repaired, same = {}, {}  # number of repaired texts -> layers; fingerprint of the geometries -> site layers
     img_dir = os.path.join(data_dir, "img")
     if os.path.isdir(img_dir):  # images from a previous export
         shutil.rmtree(img_dir)
@@ -299,7 +300,7 @@ def build(cfg, out_dir, project=None, log=print):
                                        computed=res.get("computed"), keyed=res.get("keyed"),
                                        diagrams=dg, accents=accents)
         if accents.get("fixed"):
-            warnings.append(tr("%s : accents mal encodés réparés (%d textes)") % (name, accents["fixed"]))
+            repaired.setdefault(accents["fixed"], []).append(name)
         if accents.get("lost"):
             warnings.append(tr("%s : %d textes ont perdu leurs accents (�). Dans QGIS : Propriétés de la couche > Source > Encodage") % (name, accents["lost"]))
         if dg and n > 2000:
@@ -345,6 +346,8 @@ def build(cfg, out_dir, project=None, log=print):
             "label": lc.get("label"), "visible": lc.get("visible", True), "toggle": lc.get("toggle", True),
             "inLegend": lc.get("legend", True), "count": n,
         })
+        if n and not dg and size < 60 * 1048576:
+            same.setdefault(accents["geometry"], []).insert(0, layers_rt[-1])  # top layer first
         log(tr("   %d entités, %.0f ko") % (n, size / 1024))
         if size > 25 * 1048576:
             warnings.append(tr("%s : fichier de %.0f Mo, au-delà de la limite de 25 Mo par fichier de Cloudflare Pages (simplifie ou filtre la couche)") % (name, size / 1048576))
@@ -356,6 +359,16 @@ def build(cfg, out_dir, project=None, log=print):
             for fr in ("Autres valeurs", "Densité"):
                 if it.get("label") == tr(fr):
                     it["label"] = tr_to(fr, lang)
+
+    for n, names in repaired.items():
+        names.reverse()
+        shown = ", ".join(names[:3]) + (tr(" et %d autres") % (len(names) - 3) if len(names) > 3 else "")
+        warnings.append(tr("%s : accents mal encodés réparés (%d textes)") % (shown, n))
+    for group in same.values():
+        if len(group) > 1:
+            saved = exporter.share_file(group, out_dir)
+            total_bytes -= saved
+            log(tr("%d couches ont les mêmes contours : fichier partagé, %.1f Mo économisés") % (len(group), saved / 1048576))
 
     if missing:
         warnings.insert(0, tr("Source introuvable, non exporté : %s. Dans QGIS : clic droit sur la couche > Modifier la source de données") % ", ".join(reversed(missing)))

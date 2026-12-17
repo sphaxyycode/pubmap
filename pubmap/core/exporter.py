@@ -1,6 +1,9 @@
 """Writes layers as compact GeoJSON (WGS 84, RFC 7946), keeping only the useful fields."""
 import datetime
+import hashlib
 import json
+import os
+import re
 import math
 
 from qgis.PyQt.QtCore import Qt
@@ -140,7 +143,8 @@ def write_layer(layer, path, fields, precision=5, simplify_m=0, as_points=False,
                 feedback=None, computed=None, keyed=False, diagrams=None, accents=None):
     """Writes the layer; returns (number of features, bytes written).
 
-    accents: dict filled with the number of texts repaired ("fixed") and damaged beyond repair ("lost")."""
+    accents: dict filled with the number of texts repaired ("fixed") and damaged beyond repair ("lost"), and with
+    a fingerprint of the geometries ("geometry") that tells which layers can share one file."""
     ct = _transform(layer)
     precision = auto_precision(layer, ct, precision)
     tol = float(simplify_m or 0)
@@ -154,6 +158,7 @@ def write_layer(layer, path, fields, precision=5, simplify_m=0, as_points=False,
     if not comp.active:  # otherwise the expressions may need every field
         req.setSubsetOfAttributes(idx)
     n = 0
+    print_ = hashlib.md5(usedforsecurity=False)
     with open(path, "w", encoding="utf-8") as out:
         out.write('{"type":"FeatureCollection","features":[')
         first = True
@@ -185,16 +190,64 @@ def write_layer(layer, path, fields, precision=5, simplify_m=0, as_points=False,
                 props["_lab"] = [round(p.x(), precision), round(p.y(), precision)]
             if not first:
                 out.write(",")
+            shape = g.asJson(precision)
+            print_.update(shape.encode())
             out.write('{"type":"Feature","properties":%s,"geometry":%s}' % (
-                json.dumps(props, ensure_ascii=False, separators=(",", ":")), g.asJson(precision)))
+                json.dumps(props, ensure_ascii=False, separators=(",", ":")), shape))
             first = False
             n += 1
             if feedback and n % 2000 == 0:
                 feedback(n)
         out.write("]}")
     comp.close()
-    import os
+    accents["geometry"] = "%d-%s" % (n, print_.hexdigest())
     return n, os.path.getsize(path)
+
+
+OWN = re.compile(r"_k|_d[0-9a-f]{6}")  # properties computed by PubMap: they may be renamed
+
+
+def _rename(node, names):
+    """Same JSON tree with the strings of `names` replaced (property names in MapLibre expressions)."""
+    if isinstance(node, dict):
+        return {k: _rename(v, names) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_rename(v, names) for v in node]
+    return names.get(node, node) if isinstance(node, str) else node
+
+
+def share_file(entries, folder):
+    """Gathers layers with identical geometries in the file of the first one; returns the number of bytes saved.
+
+    entries: site layers (dicts with "file", "parts", "filter"…), updated in place. A layer whose own fields
+    contradict those of the others keeps its file."""
+    def read(entry):
+        with open(os.path.join(folder, entry["file"]), encoding="utf-8") as f:
+            return json.load(f)
+
+    before = sum(os.path.getsize(os.path.join(folder, e["file"])) for e in entries)
+    main, rest = entries[0], []
+    doc = read(main)
+    props = [f["properties"] for f in doc["features"]]
+    known = {k for p in props for k in p}
+    for k, entry in enumerate(entries[1:], 2):
+        other = [f["properties"] for f in read(entry)["features"]]
+        names = {n for p in other for n in p}
+        clash = {n for n in names & known if any(a.get(n) != b.get(n) for a, b in zip(props, other))}
+        if len(other) != len(props) or any(not OWN.fullmatch(n) for n in clash):
+            rest.append(entry)
+            continue
+        new = {n: "%s_%d" % (n, k) for n in clash}
+        for a, b in zip(props, other):
+            a.update({new.get(n, n): v for n, v in b.items()})
+        known |= {new.get(n, n) for n in names}
+        for key in ("parts", "filter"):
+            entry[key] = _rename(entry[key], new)
+        os.remove(os.path.join(folder, entry["file"]))
+        entry["file"] = main["file"]
+    with open(os.path.join(folder, main["file"]), "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
+    return before - sum(os.path.getsize(os.path.join(folder, e["file"])) for e in [main] + rest)
 
 
 def estimate_size(layer, n_fields, precision=5, as_points=False):
