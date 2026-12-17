@@ -15,7 +15,7 @@ from ..i18n import tr, tr_to
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(HERE, "web")
-VERSION = "0.6.4"
+VERSION = "0.6.5"
 PROJECT_URL = "https://github.com/sphaxyycode/pubmap"  # linked at the bottom of every exported site
 
 # Fixed page strings (the rest is translated by pubmap.js)

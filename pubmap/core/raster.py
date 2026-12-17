@@ -13,6 +13,7 @@ from qgis.PyQt.QtCore import QSize, QUrl
 from qgis.PyQt.QtGui import QColor, QImageWriter
 from qgis.PyQt.QtNetwork import QNetworkRequest
 
+from .symbology import _enum
 from ..i18n import tr
 
 SECRET = re.compile(r"[?&](api_?key|key|token|access_token|password)=", re.I)
@@ -64,7 +65,7 @@ def _paint(layer):
     out = {}
     hs, bc = layer.hueSaturationFilter(), layer.brightnessFilter()
     if hs is not None:
-        if hs.grayscaleMode() != QgsHueSaturationFilter.GrayscaleOff:
+        if hs.grayscaleMode() != _enum(QgsHueSaturationFilter, "GrayscaleMode", "GrayscaleOff"):
             out["raster-saturation"] = -1
         elif hs.saturation():
             out["raster-saturation"] = round(max(-1, min(1, hs.saturation() / 100)), 2)
@@ -141,7 +142,7 @@ def check(spec, bounds=None):
     net = QgsBlockingNetworkRequest()
     err = net.get(req, True)
     reply = net.reply()
-    if err != QgsBlockingNetworkRequest.NoError:
+    if err != _enum(QgsBlockingNetworkRequest, "ErrorCode", "NoError"):
         return tr("le service n'a pas répondu à l'essai (%s)") % (net.errorMessage() or "?")[:120]
     if "image" not in bytes(reply.rawHeader(b"Content-Type")).decode("latin-1").lower():
         return tr("le service n'a pas renvoyé d'image en projection web (EPSG:3857)")

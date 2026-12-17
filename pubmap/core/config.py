@@ -7,7 +7,7 @@ import copy
 import json
 import re
 
-from qgis.core import QgsProject, QgsRenderContext
+from qgis.core import QgsProject, QgsRenderContext, QgsVectorLayerSimpleLabeling
 from ..i18n import tr
 
 SCOPE, KEY = "pubmap", "config"
@@ -106,13 +106,10 @@ def layer_defaults(layer):
         chosen.add(title)
     popup = [{"name": n, "label": layer.attributeDisplayName(i), "show": True} for i, n in enumerate(names) if n in chosen]
     label_field = None
-    try:
-        if layer.labelsEnabled() and layer.labeling() is not None:
-            s = layer.labeling().settings()
-            if not s.isExpression and fields.indexOf(s.fieldName) >= 0:
-                label_field = s.fieldName
-    except Exception:  # rule-based labelling: not supported
-        pass
+    if layer.labelsEnabled() and isinstance(layer.labeling(), QgsVectorLayerSimpleLabeling):  # (rule-based labelling: not supported)
+        s = layer.labeling().settings()
+        if not s.isExpression and fields.indexOf(s.fieldName) >= 0:
+            label_field = s.fieldName
     return {
         "enabled": False, "name": layer.name(), "mode": "qgis",
         "prop": {"field": None, "rmax": 28, "color": "#3b4994", "stroke": "#ffffff"},

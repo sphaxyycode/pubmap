@@ -185,7 +185,7 @@ def _dd_conv(unit):
 def _png(img):
     ba = QByteArray()
     buf = QBuffer(ba)
-    buf.open(QIODevice.OpenModeFlag.WriteOnly if hasattr(QIODevice, "OpenModeFlag") else QIODevice.WriteOnly)
+    buf.open(_enum(QIODevice, "OpenModeFlag", "WriteOnly"))
     img.save(buf, "PNG")
     buf.close()
     return bytes(ba)
@@ -371,12 +371,11 @@ class _T:
             crs = QgsProject.instance().crs()  # "map units" are those of the map, not of the layer
             if not crs.isValid():
                 crs = layer.crs()
-            meters = getattr(getattr(Qgis, "DistanceUnit", None), "Meters", None) or QgsUnitTypes.DistanceMeters
-            self.mu2m = QgsUnitTypes.fromUnitToUnitFactor(crs.mapUnits(), meters)
+            self.mu2m = QgsUnitTypes.fromUnitToUnitFactor(crs.mapUnits(), _enum(Qgis, "DistanceUnit", "Meters"))
             if crs.authid() in ("EPSG:3857", "EPSG:900913"):  # a Web Mercator unit shrinks with latitude
                 self.mu2m *= math.cos(math.radians(self.lat))
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:  # noqa: BLE001 — extent or units that cannot be converted: sizes in map units are kept as they are
+            self.mu2m = 1.0
 
     def warn(self, msg):
         if msg not in self.warnings:

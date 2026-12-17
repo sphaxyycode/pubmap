@@ -1,4 +1,6 @@
 """Custom widgets of the PubMap workshop."""
+import math
+
 from qgis.PyQt.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
 from qgis.PyQt.QtGui import QBrush, QColor, QFont, QPainter, QPainterPath, QPen
 from qgis.PyQt.QtWidgets import (
@@ -326,17 +328,19 @@ class Mockup(QWidget):
         p.fillRect(frame, QColor(T["mapBg"]))
         # fake map: blocks in accent shades + parks
         acc = QColor(T["accent"])
-        import random
-        rnd = random.Random(7)
+
+        def noise(i, j, k):  # same irregular pattern at every repaint
+            v = math.sin(i * 12.9898 + j * 78.233 + k * 37.719) * 43758.5453
+            return v - math.floor(v)
         cell = 9
         cx, cy = frame.center().x() + frame.width() * 0.12, frame.center().y()
         for i in range(-16, 17):
             for j in range(-11, 12):
                 d = ((i / 16) ** 2 + (j / 11) ** 2)
-                if d > 1 or rnd.random() < 0.18:
+                if d > 1 or noise(i, j, 0) < 0.18:
                     continue
                 c = QColor(acc)
-                c.setAlphaF(max(0.08, min(0.95, (1 - d) * rnd.uniform(0.4, 1.1))))
+                c.setAlphaF(max(0.08, min(0.95, (1 - d) * (0.4 + 0.7 * noise(i, j, 1)))))
                 p.fillRect(QRectF(cx + i * cell, cy + j * cell, cell - 1, cell - 1), c)
         p.setBrush(QColor("#3f9a5f"))
         p.setPen(NoPen)
